@@ -1,0 +1,33 @@
+# Virtual Environment
+venv/
+.venv/
+env/
+
+# PyInstaller / Build outputs
+build/
+dist/
+*.spec
+
+# Application Portable Cache & Data
+models/
+logs/
+.cache/
+.blaze_asr_test
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# User-placed binaries
+bin/ffmpeg.exe
+bin/ffprobe.exe
+bin/ffmpeg
+bin/ffprobe
+*.zip
+
+
+bin/
+portable_python/
+cohere-model/
