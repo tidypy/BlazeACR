@@ -1539,7 +1539,7 @@ class BlazeASRApp(QMainWindow):
         
         prog_lay.addLayout(status_lay)
 
-        self._prog_widget.setVisible(False)
+        self._prog_widget.setVisible(True)
         root.addWidget(self._prog_widget)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1675,7 +1675,6 @@ class BlazeASRApp(QMainWindow):
         idx = self._model_combo.findText(model_name)
         if idx >= 0:
             self._model_combo.setCurrentIndex(idx)
-        QTimer.singleShot(3000, lambda: self._prog_widget.setVisible(False))
 
     def _on_download_error(self, msg: str) -> None:
         self._spinner.stop()
@@ -1683,7 +1682,6 @@ class BlazeASRApp(QMainWindow):
         self._dl_btn.setEnabled(True)
         self._dl_btn.setText("⬇ Download")
         self._progress_bar.setRange(0, 100)
-        self._prog_widget.setVisible(False)
         QMessageBox.critical(self, "Download Failed", msg)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1892,7 +1890,6 @@ class BlazeASRApp(QMainWindow):
         self._rb_gguf.setEnabled(True)
         self._refresh_models()
         self._update_go_state()
-        QTimer.singleShot(2000, lambda: self._prog_widget.setVisible(False))
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._worker and self._worker.isRunning():

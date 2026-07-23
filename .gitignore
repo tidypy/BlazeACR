@@ -31,3 +31,4 @@ bin/ffprobe
 bin/
 portable_python/
 cohere-model/
+CohereDiaTize/model/
