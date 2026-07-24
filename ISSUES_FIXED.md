@@ -38,6 +38,15 @@ Our primary objective was to transition a fragile, dependency-heavy Python AI tr
 ### 6. Branding & Theming
 - **The Fix**: Replaced default generic icons with custom application branding, enforcing a cohesive and premium aesthetic across the Taskbar and executable outputs.
 
+### 7. UI/UX: Model Download Progress Bar & Permanent Progress Visibility Fix
+- **The Problem**: 
+  - Downloading large models (1-3GB) via HuggingFace did not display real-time progress percentages, remaining in an indeterminate state.
+  - The UI progress container (`_prog_widget`) was hidden by default and auto-dismissed via timers, causing the progress bar to either stay invisible or disappear prematurely during transcription and download tasks.
+- **The Solution**: 
+  - Implemented a custom `tqdm` progress hook (`DownloadTqdm`) in `DownloadWorker` to feed HuggingFace `snapshot_download` completion percentages to `sig_progress`.
+  - Set `_prog_widget` to be visible by default and removed auto-hiding `QTimer.singleShot` calls across `_reset_ui`, `_on_download_done`, and `_on_download_error`.
+- **The Result**: The progress bar and status feedback are now permanently visible and offer smooth, real-time progress tracking (0-100%) across both model downloads and transcription tasks.
+
 ---
 
 ## Local LibriSpeech test-clean Benchmark Results
