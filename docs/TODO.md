@@ -56,3 +56,10 @@
   - *Definition of "Right"*: For the "tell me all the times I was right" prompt, how will the system define "right" (factual agreement, later vindication, argumentative success)?
   - *Multi-Select*: Can users run multiple insight types at once, or just one per pass?
   - *Output Formats*: Do we want JSON/CSV for programmatic use, or just human-readable Markdown?
+- [ ] **Addition of GGUF Radio Button**
+  - *Data Source*: Pressing BYOK allows users to navigate to a shared folder of GGUF Models they have sourced from sources such as huggingface, including Transformer models, llama.cpp, models. 
+    - *Data Source*: Discuss and advise on this implementation.  Users are met with bug errors when pressing BYOK and choosing models. 
+- [ ] **UI Click Logging**: Introduce UI click logging for debugging. Only pass Last 40 lines of the log to antigravity, no need for passing the entire log file every time, Reduce token utilization. 
+    - *Data Source*: Keep a seperate Crash.log 
+- [ ] **Upon Download of a Model**: UI should GO, automatically utilizing this model if an audio file is loaded. User can press cancel if they want.  Removes workflow bottleneck. 
+	
