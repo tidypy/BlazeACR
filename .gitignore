@@ -7,12 +7,18 @@ env/
 build/
 dist/
 *.spec
+!scripts/BlazeASR.spec
 
-# Application Portable Cache & Data
+# Application Portable Cache, Settings & Logs
 models/
 logs/
+*.log
 .cache/
 .blaze_asr_test
+settings.ini
+scratch/
+*.lnk
+*.desktop
 
 # Python bytecode
 __pycache__/
@@ -20,14 +26,12 @@ __pycache__/
 *.pyo
 *.pyd
 
-# User-placed binaries
+# Portable / Bundled local binaries & local model weights
 bin/ffmpeg.exe
 bin/ffprobe.exe
 bin/ffmpeg
 bin/ffprobe
 *.zip
-
-
 bin/
 portable_python/
 cohere-model/

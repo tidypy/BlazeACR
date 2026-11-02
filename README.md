@@ -1,47 +1,119 @@
 # Blaze ASR
 
-Blaze ASR is a fully portable, high-performance transcription desktop application. It is the fastest GPU Transcriber GUI on earth, requiring absolutely zero system configuration, Path modification, or pre-installed CUDA toolkits. 
-
-## 🚀 Quick Start (Recommended for End Users)
-
-If you just want to run the application, you do not need to download or clone this entire repository. Instead, follow these simple steps:
-
-1. **Download the Release:**
-   Go to the **Releases** page on this GitHub repository and download the latest `BlazeASR-Windows.zip`.
-2. **Extract the ZIP:**
-   Extract the contents of the downloaded ZIP file to a folder of your choice (e.g., your Documents folder).
-3. **Run the App:**
-   Open the extracted folder and double-click **`BlazeASR.exe`**. 
-4. **Create a Desktop Shortcut (Recommended):**
-   - Right-click **`BlazeASR.exe`** inside the folder.
-   - On Windows 11, select **Show more options**, then hover over **Send to** and click **Desktop (create shortcut)**.
-   - On Windows 10, hover over **Send to** and click **Desktop (create shortcut)**.
-   - You can now launch Blaze ASR directly from your Desktop at any time!
+**Blaze ASR** is a free and open-source (FOSS), fully portable, GPU-accelerated desktop transcription and post-analysis application. Built on **PySide6**, **CTranslate2 (`faster-whisper`)**, and a bundled **CrispASR (`GGUF`)** native CUDA engine, it runs completely inside its own self-contained folder—requiring **zero system `PATH` changes, zero Windows Registry edits, zero `~/.cache` leaks, and zero pre-installed CUDA toolkits**.
 
 ---
 
-## 🛠️ Run from Source (For Developers & Linux/Mac Users)
+## ✨ Key Features
 
-If you want to run the application from the source code, modify it, or run it on Linux/macOS:
-
-1. Clone or download this repository.
-2. Ensure you have FFmpeg installed on your system if you are on Linux or Mac (e.g., `sudo apt install ffmpeg` or `brew install ffmpeg`). Windows users do not need to install it manually.
-3. **On Windows:** Double-click **`INSTALL_AND_RUN.bat`** at the root directory. This script handles setting up a portable virtual environment, downloading Python dependencies, fetching PyTorch CUDA binaries, and copying required FFmpeg codecs.
-4. **On Linux/Mac:** Run `bash install_and_run.sh` from the terminal.
-5. For subsequent launches, double-click **`RUN_BlazeASR.bat`** on Windows, or just run `source venv/bin/activate && python app.py` on Linux/Mac.
+- **Dual Local GPU ASR Engines**
+  - **Faster Whisper (`CTranslate2`):** Ultra-fast INT8 / FP16 GPU inference (up to **82x+ RTFx**) with automatic CUDA OOM step-down (`float16` → `int8_float16` → `int8` → `cpu`) so long jobs never crash on tight VRAM.
+  - **Cohere / GGUF ASR (`CrispASR`):** Native C++/CUDA inference for `.gguf` speech models (**Cohere Transcribe**, **NVIDIA Parakeet**, Whisper GGUF) with optional **Speaker Diarization**, millisecond JSON segment timestamps (`-oj`), and character-proportional duration interpolation for untimed outputs.
+- **Bulk File & Recursive Folder Batch Queue**
+  - Drag and drop multiple files or entire nested directories onto the drop zone, or use **`+ Add Files…`**, **`📁 Add Folder…`**, and **`✕ Clear`**.
+  - Keeps GPU models warm in VRAM across the entire queue with per-file fault isolation (one corrupt file never aborts a multi-hour batch).
+- **Instant Cancel + Save-on-Cancel (`_PARTIAL`)**
+  - Cancelling mid-run immediately terminates active `ffmpeg` / `crispasr` subprocesses and writes all completed segments to `<filename>_PARTIAL.<ext>` so progress is never lost.
+- **6 Output Formats + `<10 MB` Ingestion Guard**
+  - Export any combination of **`.srt`**, **`.vtt`**, **`.vtt.txt`** *(timestamped WebVTT saved with a `.txt` extension for AI/CRM apps that reject `.vtt` uploads)*, **`.txt`** *(clean untimed prose)*, **`.md`** *(structured Markdown with metadata header)*, and **`.json`** *(typed `blaze_asr_transcript_v1` segment schema)*.
+  - Speaker-aware **Timestamp Grouping** (`None`, `1s`, `5s`, `10s`, `30s`, `60s`, `120s`, `30m`) merges consecutive phrases within each window without ever merging across speaker turns.
+  - Every output writer automatically splits marathon transcripts into `<10 MB` parts (`_part_001_of_N`) for downstream RAG, LLM, and document-upload compatibility.
+- **Validated Bring Your Own Model (`BYOM...`)**
+  - Point Blaze ASR to external CTranslate2 model directories or `.gguf` ASR weights anywhere on disk without duplicating multi-gigabyte files. Incompatible formats (e.g., raw PyTorch `.safetensors` or text-only LLMs) are caught upfront with actionable guidance.
+- **Enterprise Dark & Light Mode Toggle (`☀️ Light` / `🌙 Dark`)**
+  - Switch instantaneously between GitHub Primer Dark (`#0d1117`) and clean, high-contrast Light (`#f6f8fa` / `#ffffff`) themes directly from the header bar. Theme preference persists in portable `settings.ini` and styles the main workspace, drag-and-drop queue, and all dialogs uniformly.
+- **Post-Transcription BYOK AI Insights, In-App Reader & Built-In MCP Server**
+  - **100% Immutable Raw Transcripts + In-App Viewer:** Raw ASR outputs are never altered by an LLM. When **`✨ AI Insights`** is enabled, Blaze ASR writes separate `<stem>_insights.md` and `<stem>_insights.json` (`blaze_asr_insights_v1`) files containing an executive summary, speaker intentions, key topics/claims, and action items—with automatic map-reduce chunking for marathon recordings and an integrated **`✨ View Insights`** Markdown reader (`📋 Copy Insights`, `📄 Open .md File`, `📂 Open Folder`).
+  - **Zero Extra Dependencies, Auto-Healing Gemini & OS-Encrypted Keys:** Uses Python's standard library over HTTPS with built-in presets for **Google Gemini** (`✨ 1-Click Google Gemini Setup` + `📋 Paste & Verify` supporting both `AIza…` and `AQ.…` auth keys, cURL snippet key extraction, Vertex AI Express Mode routing, and automatic `gemini-3.5-flash-lite` model failover), **Fireworks.ai**, **NVIDIA NIM** (Nemotron / Llama), **OpenAI**, **Custom OpenAI-Compatible Endpoints**, and **Local Ollama / LM Studio** (no API key required). Saved keys are encrypted at rest via Windows OS **DPAPI** (`CryptProtectData`), sent strictly in TLS request headers, and scrubbed from logs/errors.
+  - **1-Click Local MCP Bridge (`--mcp-server`):** Click **`🔌 1-Click Connect MCP`** inside `🔑 BYOK…` to auto-register `list_local_models`, `read_transcript_bundle`, and `transcribe_media` into **Google Antigravity**, **Google Gemini CLI**, **Claude Desktop**, and **Cursor** (or **`📋 Copy MCP JSON`** for other clients) with zero exposed API keys.
 
 ---
 
-## Why is the installation so large?
+## 🚀 Quick Start (1-Click Launch)
 
-If you have used lightweight Whisper apps (like Buzz or Whisper.cpp wrappers), you might be surprised by the size of this application.
+### Option A — Windows Portable Release ZIP (End Users)
+End users do not need Python, Git, FFmpeg, or the NVIDIA CUDA Toolkit installed:
+1. Download **`BlazeASR-Windows.zip`** from the **Releases** page and extract it anywhere.
+2. Double-click **`BlazeASR.exe`**.
+3. Click **`⬇ Download`** to fetch a model (or **`BYOM...`** to link an existing local model), drop your audio/video files or folder onto the window, and press **`GO`**.
 
-Those lightweight apps use **C++ binaries** (like `whisper.cpp`) with zero dependencies. They are incredibly small (~50 MB) but they are rigid: they only support standard Whisper models converted to specific formats (like GGUF/GGML).
+### Option B — Run from Source (Windows & Linux / macOS)
+Clone or download this repository, then click/run **one file** for your OS:
 
-**Blaze ASR uses PyTorch and Python natively.** 
-We bundle the entire PyTorch library (which contains the heavy NVIDIA CUDA and cuDNN driver libraries) directly into the app. 
+- **Windows:** Double-click **`Run_Windows_BlazeASR.bat`**
+  - *First launch:* Automatically downloads an isolated NuGet Python 3.11 runtime (`portable_python/`), builds `venv/`, installs dependencies, provisions `bin/ffmpeg.exe` + CUDA runtime DLLs, stamps a **`Blaze ASR` shortcut with `logo.ico`** in the folder and on your Desktop, and launches Blaze ASR.
+  - *Every launch after:* Click the branded **`Blaze ASR`** shortcut (or `Run_Windows_BlazeASR.bat`) to launch silently in `<10 ms` with zero console window.
+  - *Repair environment (optional):* Run `Run_Windows_BlazeASR.bat /repair` from a terminal to rebuild `venv/` and refresh shortcuts cleanly.
+- **Linux / macOS:** Run **`./run_linux_blazeASR.sh`** *(ensure `ffmpeg` is installed via `apt` or `brew`)*
+  - *First launch:* Creates `venv/`, installs lean dependencies, and generates a branded `Blaze_ASR.desktop` launcher on Linux.
+  - *Every launch after:* Launches Blaze ASR directly. Pass `./run_linux_blazeASR.sh --repair` to rebuild `venv/`.
 
-**Why we made this trade-off:**
-1. **Flexibility & Future-Proofing:** By having the full Python/PyTorch engine installed natively, the app isn't locked into standard Whisper. It has the foundational architecture required to run cutting-edge, complex Hugging Face models—such as Conformer-LLM hybrids (like Cohere Transcribe) or models that output diarization, timestamps, and emotion classification simultaneously (like SoulX-Transcriber). 
-2. **True Portability:** PyTorch brings its own CUDA kernels. This means the user does not have to spend hours installing NVIDIA Developer Toolkits, cuDNN libraries, or configuring system paths. It works on any Windows NVIDIA machine out-of-the-box.
-3. **Maximum Speed:** The native CUDA optimizations (via CTranslate2) utilized here offer blazing-fast GPU transcription speeds that are very difficult to achieve cleanly in other lightweight cross-platform wrappers.
+---
+
+## 📦 Maintainer Release Build (`--onedir`)
+
+Compiler scripts live in `scripts/` so the root folder stays clean for users. Blaze ASR uses a fast-launching PyInstaller `--onedir` configuration (`scripts/BlazeASR.spec`) so `BlazeASR.exe` starts instantaneously without unpacking hundreds of megabytes to `%TEMP%`:
+
+```powershell
+# Windows: build dist\BlazeASR\BlazeASR.exe and package BlazeASR-Windows.zip
+.\scripts\build.ps1
+
+# Force fresh venv recreation and DLL refresh
+.\scripts\build.ps1 -Repair
+```
+
+```bash
+# Linux / macOS: build dist/BlazeASR/BlazeASR and package BlazeASR-Linux.zip
+bash scripts/build.sh
+```
+
+---
+
+## 🔌 Model Context Protocol (`--mcp-server`) Integration
+
+Blaze ASR includes a zero-dependency JSON-RPC 2.0 stdio MCP server so local AI clients (Claude Desktop, Cursor, Antigravity, etc.) can list local ASR models, transcribe media files on your GPU, or inspect structured `.json` transcripts and `_insights.json` bundles:
+
+```json
+{
+  "mcpServers": {
+    "blaze-asr": {
+      "command": "C:/Path/To/BlazeASR/BlazeASR.exe",
+      "args": ["--mcp-server"]
+    }
+  }
+}
+```
+
+*(When running from source, set `"command"` to `"C:/Path/To/BlazeASR/venv/Scripts/python.exe"` and `"args"` to `["C:/Path/To/BlazeASR/app.py", "--mcp-server"]`.)*
+
+---
+
+## 📂 Clean Repository Layout
+
+```text
+BlazeASR/
+├── Run_Windows_BlazeASR.bat # Windows 1-click setup & silent daily launcher (/repair supported)
+├── run_linux_blazeASR.sh    # Linux/macOS 1-click setup & launcher (--repair supported)
+├── app.py                   # Main PySide6 GUI, batch workers, BYOK client & MCP server
+├── requirements.txt         # Lean runtime Python dependencies
+├── logo.ico                 # Application window & executable icon
+├── scripts/
+│   ├── build.ps1           # Windows maintainer release builder (--onedir + zip)
+│   ├── build.sh            # Linux/macOS maintainer release builder
+│   └── BlazeASR.spec       # Portable PyInstaller --onedir build specification
+├── docs/                   # Engineering changelogs, roadmap & design assets
+├── Sample Audio/           # Sample audio recordings for quick verification
+├── bin/                    # Sandboxed ffmpeg, ffprobe, crispasr & CUDA 12 DLLs
+├── models/
+│   ├── faster/             # CTranslate2 Faster-Whisper model directories
+│   └── gguf/               # Quantized/FP16 .gguf ASR models (Cohere, Parakeet, Whisper)
+├── .cache/                 # Portable HuggingFace & CrispASR auxiliary cache
+└── logs/
+    └── debug.log           # Bounded rotating log (5 MB x 3 backups)
+```
+
+---
+
+## 📄 License
+
+Released under the [MIT License](LICENSE).
