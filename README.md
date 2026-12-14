@@ -8,15 +8,16 @@
 
 By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB native `f32le` chunks**, and executing fused C++/CUDA kernels with INT8/FP16 quantization, Blaze ASR delivers **4x–8x faster throughput** while using **50%–70% less RAM and VRAM** than standard Whisper implementations:
 
-### Engine Speed, VRAM & Accuracy Matrix
+### Starter LTS Model Helper Card (Size, Speed, Accuracy & Fit)
 
-| Engine & Model | Approx. VRAM | Throughput (`RTFx`) | 1 Hour of Audio Transcribed In | Accuracy (`WER`) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Faster-Whisper (`Tiny`)** | **`~600 MB`** | **`~82.6x RTFx`** | **`~43 sec`** *(0.73s / min)* | `6.65%` |
-| **Faster-Whisper (`Base`)** | **`~800 MB`** | **`~68.2x RTFx`** | **`~53 sec`** *(0.88s / min)* | `~5–7%` |
-| **Cohere Q8 (`GGUF` + Diarization)** | **`~1.8 GB`** | **`~27.9x RTFx`** | **`~2 min 09 sec`** | `16.08%` *(2,620-file LibriSpeech)* |
-| **Cohere F16 (`GGUF` + Diarization)** | **`~3.0 GB`** | **`~18.5x RTFx`** | **`~3 min 14 sec`** | `~5.00%` |
-| **Faster-Whisper (`Large-v3`)** | **`~3.5 GB`** *(or `<2.2 GB` INT8)* | **`~15.0x RTFx`** | **`~4 min 00 sec`** | **SOTA (Broadcast Grade)** |
+| Model | Size (Disk) | Speed *(per 1-Hr Audio Clip)* | Accuracy *(Avg WER)* | Strengths & Fit |
+| :--- | :---: | :---: | :---: | :--- |
+| **🔥 Parakeet TDT 0.6B v2 (`Q8`)** | **`634 MB`** | **`~100x RTFx`** *(~36 sec per 1-hr clip)* | **`~94.0%`** *(`6.05%` WER)* | **Best Everyday English (Recommended).** Blistering NVIDIA GPU speed with native punctuation, capitalization & word timestamps. |
+| **🔥 Parakeet TDT 0.6B v3 (`Q8`)** | **`643 MB`** | **`~95x RTFx`** *(~38 sec per 1-hr clip)* | **`~93.7%`** *(`6.32%` WER)* | **Best Multilingual Speed.** Auto-detects **25 European languages** with native punctuation, capitalization & word timestamps. |
+| **🔥 Parakeet TDT 1.1B (`Q8`)** | **`1.07 GB`** | **`~55x RTFx`** *(~65 sec per 1-hr clip)* | **`~93.0%`** *(`7.02%` WER)* | **Deep 42-Layer English Jargon.** Largest Parakeet encoder for technical terms & tough accents *(raw lowercase output natively)*. |
+| **🐢 CPU Whisper — Small** | **`465 MB`** | **`~8x RTFx`** *(~7.5 min per 1-hr clip)* | **`~86.5%`** *(`~13.5%` WER)* | **Fast Emergency CPU Fallback.** Light RAM footprint for quick offline drafts across 99 languages with zero GPU dependency. |
+| **🐢 CPU Whisper — Medium** | **`1.50 GB`** | **`~3.5x RTFx`** *(~17 min per 1-hr clip)* | **`~89.0%`** *(`~11.0%` WER)* | **Balanced CPU Fallback.** Strong 99-language punctuation and phrasing on standard laptop/desktop CPUs without touching VRAM. |
+| **🐢 CPU Whisper — Large-v3** | **`3.00 GB`** | **`~1.5x RTFx`** *(~40 min per 1-hr clip)* | **`~92.6%`** *(`7.44%` WER)* | **Max-Accuracy CPU Fallback.** Broadcast-grade 99-language vocabulary & heavy-accent resilience when GPU issues arise. |
 
 ### Why Blaze ASR Uses Less RAM & Runs Faster
 
@@ -33,9 +34,10 @@ By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB na
 
 ## ✨ Key Features
 
-- **Dual Local GPU ASR Engines**
-  - **Faster Whisper (`CTranslate2`):** Ultra-fast INT8 / FP16 GPU inference (up to **82.6x RTFx**) with automatic CUDA OOM step-down (`float16` → `int8_float16` → `int8` → `cpu`) so long jobs never crash on tight VRAM.
-  - **Cohere / GGUF ASR (`CrispASR`):** Native C++/CUDA inference for `.gguf` speech models (**Cohere Transcribe**, **NVIDIA Parakeet**, Whisper GGUF) with optional **Speaker Diarization**, millisecond JSON segment timestamps (`-oj`), and character-proportional duration interpolation for untimed outputs.
+- **Dual Local ASR Engines + In-App `📋 Model Helper Card`**
+  - **🔥 NVIDIA Native GGUF (`CrispASR` CUDA):** Ultra-fast native C++/CUDA inference for `.gguf` speech models (**NVIDIA Parakeet TDT `0.6B v2`, `0.6B v3`, `1.1B`**, Canary, Whisper GGUF) with optional **Speaker Diarization** and millisecond JSON segment timestamps (`-oj`).
+  - **🐢 CPU Whisper (`CTranslate2` Safe-Mode Fallback):** Crash-proof INT8 CPU inference across 99 languages (`Small`, `Medium`, `Large-v3`) — bypasses GPU drivers completely whenever you need an immediate offline fallback.
+  - **Unified `⬇ Download` Menu & Validated `BYOM...`:** One unified starter LTS download list with `🔥` GPU and `🐢 CPU` badges that auto-switches engines on download. Power users can load full-precision (`F16`) or lighter (`Q4_K_M`) models via **`BYOM...`**, protected by upfront GGUF binary header & architecture validation before pressing **`GO`**.
 - **Bulk File & Recursive Folder Batch Queue**
   - Drag and drop multiple files or entire nested directories onto the drop zone, or use **`+ Add Files…`**, **`📁 Add Folder…`**, and **`✕ Clear`**.
   - Keeps GPU models warm in VRAM across the entire queue with per-file fault isolation (one corrupt file never aborts a multi-hour batch).

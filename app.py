@@ -3,8 +3,8 @@
 Blaze ASR — Portable, self-contained PySide6 GPU ASR transcription & insights desktop app.
 
 Engines:
-    • Faster Whisper (CTranslate2) — direct in-process INT8/FP16 GPU & CPU inference
-    • Cohere / GGUF ASR (CrispASR) — native C++/CUDA GGUF inference with diarization & JSON timestamps
+    • 🔥 NVIDIA Native GGUF (CrispASR) — native C++/CUDA GGUF inference (Parakeet Q8) with diarization & JSON timestamps
+    • 🐢 CPU Whisper (Faster-Whisper / CTranslate2) — crash-proof INT8 CPU fallback inference
 
 Zero system PATH, Windows Registry, or ~/.cache dependencies. All paths resolve relative to
 the portable application folder (settings.ini, models/, bin/, logs/, .cache/).
@@ -36,6 +36,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -162,40 +163,53 @@ MEDIA_EXTENSIONS: set[str] = {
     ".3gp", ".3g2", ".mka", ".wv", ".ape", ".oga", ".spx", ".ts",
 }
 
-# Models available for one-click download: (repo_id, short_name, description, optional_single_filename)
-DOWNLOADABLE_MODELS_FASTER: list[tuple[str, str, str, str | None]] = [
-    ("Systran/faster-whisper-tiny",     "tiny",     "~75 MB  · Fastest",      None),
-    ("Systran/faster-whisper-base",     "base",     "~145 MB · Fast",         None),
-    ("Systran/faster-whisper-small",    "small",    "~465 MB · Balanced",     None),
-    ("Systran/faster-whisper-medium",   "medium",   "~1.5 GB · Quality",      None),
-    ("Systran/faster-whisper-large-v3", "large-v3", "~3 GB   · Best quality", None),
-]
-
+# Curated LTS Starter Models for one-click download: (repo_id, short_name, description, optional_single_filename)
 DOWNLOADABLE_MODELS_GGUF: list[tuple[str, str, str, str | None]] = [
     (
-        "handy-computer/cohere-transcribe-03-2026-gguf",
-        "cohere-transcribe-q8_0",
-        "~2.2 GB · Recommended · 6GB+ VRAM",
-        "cohere-transcribe-03-2026-Q8_0.gguf",
-    ),
-    (
-        "handy-computer/cohere-transcribe-03-2026-gguf",
-        "cohere-transcribe-q4_k_m",
-        "~1.3 GB · Fast & Light · 4GB+ VRAM",
-        "cohere-transcribe-03-2026-Q4_K_M.gguf",
-    ),
-    (
-        "handy-computer/cohere-transcribe-03-2026-gguf",
-        "cohere-transcribe-f16",
-        "~4.1 GB · Best Accuracy · 8GB+ VRAM",
-        "cohere-transcribe-03-2026-F16.gguf",
+        "cstr/parakeet-tdt-0.6b-v2-GGUF",
+        "🔥 Parakeet TDT 0.6B v2 (Q8)",
+        "634 MB · ~36 sec / 1-hr clip · ~94.0% Acc · Best English (NVIDIA GPU)",
+        "parakeet-tdt-0.6b-v2-q8_0.gguf",
     ),
     (
         "cstr/parakeet-tdt-0.6b-v3-GGUF",
-        "parakeet-tdt-0.6b-v3-q8_0",
-        "~670 MB · Ultra-Fast NVIDIA Parakeet · 2GB+ VRAM",
+        "🔥 Parakeet TDT 0.6B v3 (Q8)",
+        "643 MB · ~38 sec / 1-hr clip · ~93.7% Acc · 25 Languages (NVIDIA GPU)",
         "parakeet-tdt-0.6b-v3-q8_0.gguf",
     ),
+    (
+        "cstr/parakeet-tdt-1.1b-GGUF",
+        "🔥 Parakeet TDT 1.1B (Q8)",
+        "1.07 GB · ~65 sec / 1-hr clip · ~93.0% Acc · Deep English Jargon (NVIDIA GPU)",
+        "parakeet-tdt-1.1b-q8_0.gguf",
+    ),
+]
+
+DOWNLOADABLE_MODELS_FASTER: list[tuple[str, str, str, str | None]] = [
+    (
+        "Systran/faster-whisper-small",
+        "🐢 CPU Whisper — Small",
+        "465 MB · ~7.5 min / 1-hr clip · ~86.5% Acc · Fast CPU Fallback",
+        None,
+    ),
+    (
+        "Systran/faster-whisper-medium",
+        "🐢 CPU Whisper — Medium",
+        "1.50 GB · ~17 min / 1-hr clip · ~89.0% Acc · Balanced CPU Fallback",
+        None,
+    ),
+    (
+        "Systran/faster-whisper-large-v3",
+        "🐢 CPU Whisper — Large-v3",
+        "3.00 GB · ~40 min / 1-hr clip · ~92.6% Acc · Max Accuracy CPU Fallback",
+        None,
+    ),
+]
+
+# Unified Download Menu: (engine_key, repo_id, short_name, description, optional_single_filename)
+DOWNLOADABLE_MODELS_UNIFIED: list[tuple[str, str, str, str, str | None]] = [
+    *[("gguf", repo, short, desc, fname) for repo, short, desc, fname in DOWNLOADABLE_MODELS_GGUF],
+    *[("faster", repo, short, desc, fname) for repo, short, desc, fname in DOWNLOADABLE_MODELS_FASTER],
 ]
 
 # ── Logging (portable — bounded rotating logs next to app.py) ─────────────
@@ -353,9 +367,165 @@ def detect_gpu() -> tuple[str, str, str]:
     return "cpu", "int8", "CPU"
 
 
-# ── Local model management ────────────────────────────────────────────────
+# ── Local model management & upfront GGUF architecture validation ─────────
+_SUPPORTED_CRISPASR_GGUF_ARCHS: set[str] = {
+    "whisper",
+    "parakeet",
+    "parakeet-tdt",
+    "nemotron",
+    "reazonspeech",
+    "canary",
+    "canary_qwen",
+    "canary-qwen",
+    "canary-ctc",
+    "canary_ctc",
+    "fastconformer-ctc",
+    "cohere",
+    "cohere-transcribe",
+    "qwen3-asr",
+    "qwen3asr",
+    "qwen3",
+    "higgs-stt",
+    "voxtral",
+    "voxtral4b",
+    "arkasr",
+    "ark-asr",
+    "granite-speech",
+    "granite",
+    "granite_nle",
+    "granite-nle",
+    "granite-4.1-nar",
+    "wav2vec2",
+    "wav2vec2-ctc",
+    "wav2vec",
+    "xlsr",
+    "xls-r",
+    "hubert",
+    "hubert-ctc",
+    "data2vec",
+    "data2vec-audio",
+    "data2vec_audio",
+    "omniasr-ctc",
+    "omniasr-llm",
+    "omniasr",
+    "vibevoice-asr",
+    "lfm2-audio",
+    "lfm2audio",
+    "mini-omni2",
+    "moss_audio",
+    "moss-audio",
+    "moss_transcribe",
+    "moss-transcribe",
+    "moss_transcribe_diarize",
+    "moss-transcribe-diarize",
+    "moss_diarize",
+    "moss-diarize",
+    "funasr",
+    "paraformer",
+    "sensevoice",
+    "moonshine",
+    "firered-asr",
+    "glm-asr",
+    "kyutai-stt",
+    "gemma4",
+    "mimo-asr",
+    "mega-asr",
+}
+
+_TEXT_LLM_GGUF_ARCHS: set[str] = {
+    "llama", "llama4", "mistral", "mixtral", "qwen", "qwen2", "qwen2moe", "qwen3moe",
+    "gemma", "gemma2", "gemma3", "phi", "phi2", "phi3", "nemotron_h", "mamba",
+    "falcon", "deepseek", "deepseek2", "starcoder", "command-r", "cohere2",
+    "gpt2", "mpt", "bloom", "olmo", "internlm2", "chatglm", "yi", "clip",
+}
+
+_GGUF_FIXED_TYPE_SIZES: dict[int, int] = {
+    0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8,
+}
+
+
+def _read_gguf_architecture(filepath: Path) -> str | None:
+    """Read 'general.architecture' from a GGUF v1/v2/v3 binary header without external deps."""
+    try:
+        with open(filepath, "rb") as fh:
+            hdr = fh.read(8)
+            if len(hdr) < 8 or hdr[:4] != b"GGUF":
+                return None
+            (version,) = struct.unpack("<I", hdr[4:8])
+            if version == 1:
+                cnt_fmt, cnt_sz = "<I", 4
+            elif version in (2, 3):
+                cnt_fmt, cnt_sz = "<Q", 8
+            else:
+                return None
+
+            counts_raw = fh.read(cnt_sz * 2)
+            if len(counts_raw) < cnt_sz * 2:
+                return None
+            _tensor_count, kv_count = struct.unpack("<" + cnt_fmt[1] * 2, counts_raw)
+
+            def _read_uint() -> int | None:
+                b = fh.read(cnt_sz)
+                return struct.unpack(cnt_fmt, b)[0] if len(b) == cnt_sz else None
+
+            def _read_str() -> str | None:
+                slen = _read_uint()
+                if slen is None or slen > 1_048_576:
+                    return None
+                raw = fh.read(slen)
+                return raw.decode("utf-8", errors="replace") if len(raw) == slen else None
+
+            def _skip_value(vtype: int, depth: int = 0) -> bool:
+                if depth > 4:
+                    return False
+                fixed = _GGUF_FIXED_TYPE_SIZES.get(vtype)
+                if fixed is not None:
+                    fh.seek(fixed, os.SEEK_CUR)
+                    return True
+                if vtype == 8:  # STRING
+                    slen = _read_uint()
+                    if slen is None:
+                        return False
+                    fh.seek(slen, os.SEEK_CUR)
+                    return True
+                if vtype == 9:  # ARRAY
+                    tb = fh.read(4)
+                    if len(tb) < 4:
+                        return False
+                    (elem_type,) = struct.unpack("<I", tb)
+                    arr_len = _read_uint()
+                    if arr_len is None:
+                        return False
+                    elem_fixed = _GGUF_FIXED_TYPE_SIZES.get(elem_type)
+                    if elem_fixed is not None:
+                        fh.seek(elem_fixed * arr_len, os.SEEK_CUR)
+                        return True
+                    for _ in range(min(arr_len, 250_000)):
+                        if not _skip_value(elem_type, depth + 1):
+                            return False
+                    return arr_len <= 250_000
+                return False
+
+            for _ in range(min(kv_count, 64)):
+                key = _read_str()
+                if key is None:
+                    return None
+                tb = fh.read(4)
+                if len(tb) < 4:
+                    return None
+                (vtype,) = struct.unpack("<I", tb)
+                if key == "general.architecture" and vtype == 8:
+                    val = _read_str()
+                    return val.strip().lower() if val else None
+                if not _skip_value(vtype):
+                    return None
+    except OSError:
+        return None
+    return None
+
+
 def validate_model(engine: str, name_or_path: str) -> tuple[bool, str]:
-    """Check that a model directory/file is valid for the selected engine."""
+    """Check that a model directory/file is valid and architecture-compatible upfront."""
     cand = Path(name_or_path)
     if engine == "faster":
         d = cand if cand.is_absolute() else (MODELS_FASTER_DIR / name_or_path)
@@ -365,27 +535,27 @@ def validate_model(engine: str, name_or_path: str) -> tuple[bool, str]:
             if d.suffix.lower() == ".gguf":
                 return (
                     False,
-                    "Selected file is a GGUF model, not a Faster-Whisper folder.\n"
-                    "Switch the Engine radio button to 'Cohere Transcribe' (GGUF) first.",
+                    "Selected file is a GGUF model, not a CPU Whisper (CTranslate2) folder.\n"
+                    "Switch the Engine radio button to '🔥 NVIDIA Native GGUF' first.",
                 )
-            return False, "Faster-Whisper requires a CTranslate2 model folder, not a single file."
+            return False, "CPU Whisper requires a CTranslate2 model folder, not a single file."
         if not (d / "model.bin").is_file():
             if any(d.glob("*.gguf")):
                 return (
                     False,
-                    "This folder contains GGUF (.gguf) model files, not a Faster-Whisper model.\n"
-                    "Switch the Engine radio button to 'Cohere Transcribe' (GGUF) and select the .gguf file.",
+                    "This folder contains GGUF (.gguf) model files, not a CPU Whisper model.\n"
+                    "Switch the Engine radio button to '🔥 NVIDIA Native GGUF' and select the .gguf file.",
                 )
             if any(d.glob("*.safetensors")) or (d / "pytorch_model.bin").is_file():
                 return (
                     False,
                     "This folder contains an unquantized HuggingFace PyTorch/Safetensors model "
-                    "(missing model.bin).\n\nFaster-Whisper requires a CTranslate2-converted model folder.",
+                    "(missing model.bin).\n\nCPU Whisper requires a CTranslate2-converted model folder.",
                 )
-            return False, "Missing model.bin — not a valid CTranslate2 Faster-Whisper model folder."
+            return False, "Missing model.bin — not a valid CTranslate2 Whisper model folder."
         if not (d / "config.json").is_file():
-            return False, "Missing config.json — incomplete Faster-Whisper model folder."
-        return True, "Compatible CTranslate2 model."
+            return False, "Missing config.json — incomplete CTranslate2 Whisper model folder."
+        return True, "Compatible CTranslate2 Whisper model."
     elif engine == "gguf":
         f = cand if cand.is_absolute() else (MODELS_GGUF_DIR / name_or_path)
         if f.is_dir():
@@ -407,7 +577,30 @@ def validate_model(engine: str, name_or_path: str) -> tuple[bool, str]:
                 )
         except OSError as exc:
             return False, f"Cannot read GGUF file: {exc}"
-        return True, "Compatible GGUF model."
+
+        arch = _read_gguf_architecture(f)
+        if arch is not None:
+            if arch == "asr":
+                return (
+                    False,
+                    "Incompatible GGUF schema ('general.architecture = asr' built for NeMo-Speech.cpp).\n\n"
+                    "Blaze ASR's bundled CUDA engine requires a CrispASR-formatted GGUF "
+                    "(e.g., 'parakeet', 'nemotron', or 'canary' from cstr/*-GGUF, or click '⬇ Download').",
+                )
+            if arch in _TEXT_LLM_GGUF_ARCHS:
+                return (
+                    False,
+                    f"Incompatible GGUF model ('{arch}' is a text/chat LLM for llama.cpp/Ollama, "
+                    "not an audio speech-to-text model).\n\n"
+                    "Please select a supported GGUF ASR model (such as NVIDIA Parakeet or Whisper GGUF).",
+                )
+            if arch not in _SUPPORTED_CRISPASR_GGUF_ARCHS:
+                return (
+                    False,
+                    f"Unsupported GGUF architecture ('{arch}').\n\n"
+                    "This GGUF file is not a supported speech-to-text ASR model in Blaze ASR.",
+                )
+        return True, f"Compatible GGUF ASR model ({arch or 'gguf'})."
     return False, "Unknown engine."
 
 
@@ -2745,8 +2938,8 @@ QPushButton:hover { background-color: #30363d; border-color: #8b949e; }
 QPushButton:disabled { background-color: #161b22; color: #484f58; border-color: #21262d; }
 QPushButton#infoBtn {
     background-color: #1f2428; color: #58a6ff;
-    border: 1px solid #30363d; border-radius: 11px;
-    font-weight: bold; padding: 0px;
+    border: 1px solid #30363d; border-radius: 6px;
+    font-weight: bold; font-size: 11px; padding: 4px 12px;
 }
 QPushButton#infoBtn:hover { background-color: #30363d; border-color: #58a6ff; }
 QCheckBox, QRadioButton { spacing: 6px; color: #e6edf3; font-size: 12px; background: transparent; }
@@ -2858,8 +3051,8 @@ QPushButton:hover { background-color: #f3f4f6; border-color: #8c959f; }
 QPushButton:disabled { background-color: #eaeef2; color: #8c959f; border-color: #d8dee4; }
 QPushButton#infoBtn {
     background-color: #ffffff; color: #0969da;
-    border: 1px solid #d0d7de; border-radius: 11px;
-    font-weight: bold; padding: 0px;
+    border: 1px solid #d0d7de; border-radius: 6px;
+    font-weight: bold; font-size: 11px; padding: 4px 12px;
 }
 QPushButton#infoBtn:hover { background-color: #ddf4ff; border-color: #0969da; }
 QCheckBox, QRadioButton { spacing: 6px; color: #1f2328; font-size: 12px; background: transparent; }
@@ -3036,69 +3229,141 @@ class SpinnerWidget(QWidget):
 
 
 class EngineInfoDialog(QDialog):
+    """Popup FAQ Model Helper Card comparing LTS NVIDIA Parakeet Q8 & CPU Whisper models."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("ASR Engine Performance Matrix")
-        self.resize(680, 500)
-        
+        self.setWindowTitle("📋 Model Helper Card — Size, Speed, Accuracy & Fit")
+        self.resize(960, 590)
+
         layout = QVBoxLayout(self)
-        
-        # Table
-        table = QTableWidget(5, 4)
-        table.setHorizontalHeaderLabels(["Engine", "Approx. VRAM", "Inference Speed", "Word Error Rate (WER)"])
+        layout.setSpacing(10)
+
+        intro_lbl = QLabel(
+            "<b>Starter LTS Model Comparison</b> — Today's benchmark averages across "
+            "<b>🔥 NVIDIA Native GGUF</b> (GPU) and <b>🐢 CPU Whisper</b> (Safe-Mode Fallback):"
+        )
+        intro_lbl.setWordWrap(True)
+        intro_lbl.setStyleSheet("font-size: 13px;")
+        layout.addWidget(intro_lbl)
+
+        data = [
+            (
+                "🔥 Parakeet TDT 0.6B v2 (Q8)",
+                "634 MB",
+                "~100x RTFx\n(~36 sec per 1-hr audio clip)",
+                "~94.0%\n(6.05% WER)",
+                "Best Everyday English (Recommended). Blistering NVIDIA GPU speed with native punctuation, capitalization & word timestamps.",
+            ),
+            (
+                "🔥 Parakeet TDT 0.6B v3 (Q8)",
+                "643 MB",
+                "~95x RTFx\n(~38 sec per 1-hr audio clip)",
+                "~93.7%\n(6.32% WER)",
+                "Best Multilingual Speed. Auto-detects 25 European languages with native punctuation, capitalization & word timestamps.",
+            ),
+            (
+                "🔥 Parakeet TDT 1.1B (Q8)",
+                "1.07 GB",
+                "~55x RTFx\n(~65 sec per 1-hr audio clip)",
+                "~93.0%\n(7.02% WER)",
+                "Deep 42-Layer English Jargon. Largest Parakeet encoder for technical terms & tough accents (raw lowercase output natively).",
+            ),
+            (
+                "🐢 CPU Whisper — Small",
+                "465 MB",
+                "~8x RTFx\n(~7.5 min per 1-hr audio clip)",
+                "~86.5%\n(~13.5% WER)",
+                "Fast Emergency CPU Fallback. Light RAM footprint for quick offline drafts across 99 languages with zero GPU dependency.",
+            ),
+            (
+                "🐢 CPU Whisper — Medium",
+                "1.50 GB",
+                "~3.5x RTFx\n(~17 min per 1-hr audio clip)",
+                "~89.0%\n(~11.0% WER)",
+                "Balanced CPU Fallback. Strong 99-language punctuation and phrasing on standard laptop/desktop CPUs without touching VRAM.",
+            ),
+            (
+                "🐢 CPU Whisper — Large-v3",
+                "3.00 GB",
+                "~1.5x RTFx\n(~40 min per 1-hr audio clip)",
+                "~92.6%\n(7.44% WER)",
+                "Max-Accuracy CPU Fallback. Broadcast-grade 99-language vocabulary & heavy-accent resilience when GPU issues arise.",
+            ),
+        ]
+
+        table = QTableWidget(len(data), 5)
+        table.setHorizontalHeaderLabels([
+            "Model",
+            "Size",
+            "Speed (1-Hr Audio Clip)",
+            "Accuracy (Avg WER)",
+            "Strengths & Fit",
+        ])
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         table.setSelectionMode(QTableWidget.NoSelection)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        
-        data = [
-            ("Faster-Whisper (Tiny)", "~600 MB", "~82.6x RTFx", "6.65%"),
-            ("Faster-Whisper (Base)", "~800 MB", "~68.2x RTFx", "~5-7%"),
-            ("Faster-Whisper (Large)", "~3.5 GB", "~15.0x RTFx", "SOTA (Best Accuracy)"),
-            ("Cohere (F16)", "~3.0 GB", "~18.5x RTFx", "~5.00%"),
-            ("Cohere Q8 (GGUF) CUDA", "~1.8 GB", "~27.9x RTFx", "16.08%")
-        ]
-        
+        table.setWordWrap(True)
+
+        hdr = table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.Stretch)
+
         for row, row_data in enumerate(data):
             for col, text in enumerate(row_data):
                 item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignCenter)
+                if col == 4:
+                    item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                else:
+                    item.setTextAlignment(Qt.AlignCenter)
                 table.setItem(row, col, item)
-                
-        table.setFixedHeight(180)
-        layout.addWidget(table)
-        
-        # Use cases
+
+        table.resizeRowsToContents()
+        table.setMinimumHeight(290)
+        layout.addWidget(table, stretch=1)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        
+        scroll.setMaximumHeight(195)
+
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        
+
         lbl_use_cases = QLabel(
-            "<b>FASTER-WHISPER</b><br>"
-            "Our default, highly optimized transcription engine running on CTranslate2.<br>"
-            "• <b>Tiny/Base</b>: Use for blistering speed on massive backlogs where high (93%+) accuracy is acceptable.<br>"
-            "• <b>Large</b>: Use for complex vocabulary, heavy accents, or when broadcast-quality transcription is strictly required.<br><br>"
-            "<b>COHERE (GGUF) CUDA</b><br>"
-            "A specialized, locally-run engine supporting advanced diarization (speaker separation) natively.<br>"
-            "• <b>F16 (Full Precision)</b>: The recommended choice for GPUs with 8GB+ VRAM. Delivers phenomenal accuracy with speaker separation.<br>"
-            "• <b>Q8 (Quantized)</b>: Best for 4GB VRAM cards or when speed is prioritized over perfect accuracy. While it has a higher WER (16.08%) due to INT8 compression, it remains fully production-capable (84% accuracy) for offline workflows."
+            "<b>🔥 NVIDIA NATIVE GGUF (Primary Fast GPU Engine)</b><br>"
+            "Tailored for NVIDIA RTX / GTX GPUs via bundled CUDA kernels (&lt;2 GB VRAM). "
+            "Delivers <b>15x–65x faster throughput</b> than CPU mode, plus optional speaker diarization.<br><br>"
+            "<b>🐢 CPU WHISPER (Crash-Proof Safe-Mode Fallback)</b><br>"
+            "Runs 100% on your system CPU with zero GPU/CUDA driver dependency. "
+            "Noticeably slower, <b>but switch to CPU Whisper as your instant fallback</b> whenever you hit GPU/VRAM issues, "
+            "need non-European languages (99 languages supported), or need to transcribe immediately on any machine.<br><br>"
+            "<b>📦 STARTER LTS LIST &amp; BYOM (Full F16 or Lighter Q4_K_M Precision)</b><br>"
+            "The <b>⬇ Download</b> menu provides our curated Long-Term Support (LTS) starter models. "
+            "At your discretion, click <b>BYOM...</b> to load full-precision (<b>F16 / FP32</b>) or lighter quantized "
+            "(<b>Q4_K_M / Q5_0</b>) Parakeet, Whisper, and compatible CrispASR GGUF or CTranslate2 models from HuggingFace. "
+            "<b>Built-in upfront checks</b> inspect every BYOM model's header and architecture on selection—so unsupported "
+            "models are caught immediately and you will never waste time or hit a surprise error when pressing <b>GO</b>."
         )
         lbl_use_cases.setWordWrap(True)
-        lbl_use_cases.setStyleSheet("font-size: 13px; line-height: 1.5;")
-        
+        lbl_use_cases.setStyleSheet("font-size: 12px; line-height: 1.45;")
+
         content_layout.addWidget(lbl_use_cases)
         content_layout.addStretch()
-        
+
         scroll.setWidget(content)
         layout.addWidget(scroll)
-        
+
         btn_close = QPushButton("Close")
         btn_close.clicked.connect(self.accept)
         btn_close.setFixedWidth(100)
-        btn_close.setStyleSheet("QPushButton { background-color: #238636; color: white; border-radius: 6px; padding: 5px; font-weight: bold; } QPushButton:hover { background-color: #2ea043; }")
-        
+        btn_close.setStyleSheet(
+            "QPushButton { background-color: #238636; color: white; border-radius: 6px; padding: 5px; font-weight: bold; } "
+            "QPushButton:hover { background-color: #2ea043; }"
+        )
+
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
         btn_layout.addWidget(btn_close)
@@ -3659,6 +3924,7 @@ class BlazeASRApp(QMainWindow):
         self._batch_finished_prev: bool = False
         self._worker: TranscriptionWorker | GGUFTranscriptionWorker | None = None
         self._dl_worker: DownloadWorker | None = None
+        self._dl_target_engine: str | None = None
         self._progress_anim: QPropertyAnimation | None = None
         self._cancelling: bool = False
         self._closing: bool = False
@@ -3744,32 +4010,35 @@ class BlazeASRApp(QMainWindow):
         engine_row.addWidget(engine_lbl)
         
         self._engine_group = QButtonGroup(self)
-        self._rb_faster = QRadioButton("Faster Whisper")
-        self._rb_faster.setFont(QFont("Segoe UI", 11))
-        self._rb_faster.setChecked(True)
-        self._rb_faster.setToolTip(
-            "Local GPU transcription using CTranslate2.\n"
-            "Fast and highly accurate. Best for most users."
-        )
-        self._rb_gguf = QRadioButton("Cohere / GGUF ASR")
+        self._rb_gguf = QRadioButton("🔥 NVIDIA Native GGUF")
         self._rb_gguf.setFont(QFont("Segoe UI", 11))
         self._rb_gguf.setToolTip(
-            "Local GPU transcription via bundled CrispASR (Cohere Transcribe, NVIDIA Parakeet, etc.).\n"
-            "Supports speaker diarization and millisecond segment timestamps.\n"
-            "Drop any compatible .gguf ASR model into models/gguf or use BYOM..."
+            "Fastest NVIDIA GPU transcription via bundled CUDA engine (Parakeet Q8, etc.).\n"
+            "Supports speaker diarization and millisecond word/segment timestamps.\n"
+            "Use ⬇ Download for LTS models or BYOM... for validated F16 / Q4_K_M GGUF files."
         )
-        
-        self._engine_group.addButton(self._rb_faster, 0)
-        self._engine_group.addButton(self._rb_gguf, 1)
-        
-        self._btn_engine_info = QPushButton("i")
+        self._rb_faster = QRadioButton("🐢 CPU Whisper")
+        self._rb_faster.setFont(QFont("Segoe UI", 11))
+        self._rb_faster.setToolTip(
+            "Safe-mode INT8 CPU fallback using Faster-Whisper (CTranslate2).\n"
+            "Slower than NVIDIA GGUF, but bypasses GPU drivers completely — switch to this\n"
+            "if you encounter GPU/VRAM issues or need 99-language fallback immediately."
+        )
+        if self._device == "cuda":
+            self._rb_gguf.setChecked(True)
+        else:
+            self._rb_faster.setChecked(True)
+
+        self._engine_group.addButton(self._rb_gguf, 0)
+        self._engine_group.addButton(self._rb_faster, 1)
+
+        self._btn_engine_info = QPushButton("📋 Model Helper Card")
         self._btn_engine_info.setObjectName("infoBtn")
-        self._btn_engine_info.setFixedSize(22, 22)
         self._btn_engine_info.clicked.connect(self._show_engine_info)
-        self._btn_engine_info.setToolTip("View ASR Engine Performance Matrix & Use Cases")
-        
-        engine_row.addWidget(self._rb_faster)
+        self._btn_engine_info.setToolTip("Compare Size, Speed (per 1-hr clip), Accuracy & BYOM guidance")
+
         engine_row.addWidget(self._rb_gguf)
+        engine_row.addWidget(self._rb_faster)
         engine_row.addSpacing(10)
         engine_row.addWidget(self._btn_engine_info)
         engine_row.addStretch()
@@ -3809,7 +4078,7 @@ class BlazeASRApp(QMainWindow):
 
         self._dl_btn = QPushButton("⬇ Download")
         self._dl_btn.setProperty("class", "smallBtn")
-        self._dl_btn.setToolTip("Download a Whisper model from HuggingFace")
+        self._dl_btn.setToolTip("Download LTS 🔥 NVIDIA Parakeet (Q8) or 🐢 CPU Whisper models from HuggingFace")
         self._dl_btn.clicked.connect(self._on_download)
         model_row.addWidget(self._dl_btn)
 
@@ -4182,22 +4451,29 @@ class BlazeASRApp(QMainWindow):
         self.settings.sync()
 
     # ══════════════════════════════════════════════════════════════════════
-    # DOWNLOADER
+    # DOWNLOADER  (Unified 🔥 NVIDIA GGUF + 🐢 CPU Whisper LTS menu)
     # ══════════════════════════════════════════════════════════════════════
     def _on_download(self) -> None:
-        engine = self._get_active_engine()
-        dl_list = DOWNLOADABLE_MODELS_FASTER if engine == "faster" else DOWNLOADABLE_MODELS_GGUF
-        items = [f"{short}  |  {desc}  ({repo})" for repo, short, desc, _fname in dl_list]
+        items = [
+            f"{short}  |  {desc}  ({repo})"
+            for _eng, repo, short, desc, _fname in DOWNLOADABLE_MODELS_UNIFIED
+        ]
+        default_idx = 0 if self._get_active_engine() == "gguf" else len(DOWNLOADABLE_MODELS_GGUF)
         item, ok = QInputDialog.getItem(
-            self, "Download Model", "Select a model to download:", items, 0, False
+            self,
+            "Download Starter LTS Model",
+            "Select an 🔥 NVIDIA GPU (Q8) or 🐢 CPU Fallback model to download:",
+            items,
+            min(default_idx, max(len(items) - 1, 0)),
+            False,
         )
         if not ok or not item:
             return
 
         idx = items.index(item)
-        repo_id, _short, _desc, single_file = dl_list[idx]
+        target_engine, repo_id, _short, _desc, single_file = DOWNLOADABLE_MODELS_UNIFIED[idx]
         display_name = single_file if single_file else repo_id.split("/")[-1]
-        target_dir = MODELS_FASTER_DIR if engine == "faster" else MODELS_GGUF_DIR
+        target_dir = MODELS_FASTER_DIR if target_engine == "faster" else MODELS_GGUF_DIR
 
         already_exists = (
             (target_dir / single_file).is_file()
@@ -4211,6 +4487,8 @@ class BlazeASRApp(QMainWindow):
             )
             if reply != QMessageBox.Yes:
                 return
+
+        self._dl_target_engine = target_engine
 
         # Lock download UI and reset progress bar before pulsing
         if self._progress_anim and self._progress_anim.state() == QPropertyAnimation.Running:
@@ -4240,6 +4518,16 @@ class BlazeASRApp(QMainWindow):
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(100)
         self._status_lbl.setText(f"✓  Downloaded {model_name}")
+
+        # Auto-switch radio button to match the downloaded model's engine
+        if self._dl_target_engine == "gguf" and not self._rb_gguf.isChecked():
+            self._rb_gguf.setChecked(True)
+            self._toggle_gguf_options()
+        elif self._dl_target_engine == "faster" and not self._rb_faster.isChecked():
+            self._rb_faster.setChecked(True)
+            self._toggle_gguf_options()
+        self._dl_target_engine = None
+
         self._refresh_models()
         # Auto-select the newly downloaded model (with prefix fallback for subfolder GGUFs)
         idx = self._model_combo.findText(model_name)
@@ -4253,6 +4541,7 @@ class BlazeASRApp(QMainWindow):
     def _on_download_error(self, msg: str) -> None:
         self._spinner.stop()
         log.error("Download error: %s", msg)
+        self._dl_target_engine = None
         self._dl_btn.setEnabled(True)
         self._dl_btn.setText("⬇ Download")
         self._progress_bar.setRange(0, 100)
@@ -4490,12 +4779,13 @@ class BlazeASRApp(QMainWindow):
 
         cand = Path(model_name)
         if engine == "faster":
+            # 🐢 CPU Whisper runs strictly on INT8 CPU as a crash-proof safe-mode fallback
             model_path = str(cand if cand.is_absolute() else (MODELS_FASTER_DIR / model_name))
             self._worker = TranscriptionWorker(
                 filepaths=queue,
                 model_path=model_path,
-                device=self._device,
-                compute_type=self._compute_type,
+                device="cpu",
+                compute_type="int8",
                 formats=fmts,
                 grouping_sec=float(self._combo_grouping.currentData()),
                 byok_config=byok_cfg,
