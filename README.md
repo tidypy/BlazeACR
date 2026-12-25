@@ -47,6 +47,9 @@ By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB na
   - Export any combination of **`.srt`**, **`.vtt`**, **`.vtt.txt`** *(timestamped WebVTT saved with a `.txt` extension for AI/CRM apps that reject `.vtt` uploads)*, **`.txt`** *(clean untimed prose)*, **`.md`** *(structured Markdown with metadata header)*, and **`.json`** *(typed `blaze_asr_transcript_v1` segment schema)*.
   - Speaker-aware **Timestamp Grouping** (`None`, `1s`, `5s`, `10s`, `30s`, `60s`, `120s`, `30m`) merges consecutive phrases within each window without ever merging across speaker turns.
   - Every output writer automatically splits marathon transcripts into `<10 MB` parts (`_part_001_of_N`) for downstream RAG, LLM, and document-upload compatibility.
+- **Local OS-Wide Voice-to-Text (`🎙 Voice-to-Text` Floating Sidecar & Standalone Launcher)**
+  - **Record / Pause → Hover Preview → Paste Anywhere (Zero Focus Theft):** Click **`🔴 Record`** on the sleek single-row floating sidecar (built with Win32 `WS_EX_NOACTIVATE` so clicking buttons never removes the flashing text cursor from Chrome, Kilo Code, VS Code, Jarvis, or terminals) and click **`⏸ Pause`** to hold your sentence (click **`🔴 Record`** again anytime to append more thoughts). Hovering anywhere over the sidecar immediately pops up the held sentence, and clicking **`📋 Paste`** injects clean plain UTF-8 text wherever your cursor is flashing (preserving & restoring your prior clipboard).
+  - **Independent Lightweight Model Switcher & Configurable VRAM Auto-Clear:** Switch models on the fly from the floating bar chip (`🔥 Parakeet 0.6B ▾`) or System Tray without disturbing your bulk transcriber model. Defaults to **Auto-Clear Idle VRAM** (with parallel **wake-while-speaking** warmup on `🎙 Speak`), configurable under **`⚙ → 🧠 VRAM Behavior`** (*Auto-Clear 5 min*, *Auto-Clear 15 min*, *Clear Immediately After Paste*, or *Keep Pinned in VRAM*).
 - **Validated Bring Your Own Model (`BYOM...`)**
   - Point Blaze ASR to external CTranslate2 model directories or `.gguf` ASR weights anywhere on disk without duplicating multi-gigabyte files. Incompatible formats (e.g., raw PyTorch `.safetensors` or text-only LLMs) are caught upfront with actionable guidance.
 - **Enterprise Dark & Light Mode Toggle (`☀️ Light` / `🌙 Dark`)**
@@ -69,13 +72,25 @@ End users do not need Python, Git, FFmpeg, or the NVIDIA CUDA Toolkit installed:
 ### Option B — Run from Source (Windows & Linux / macOS)
 Clone or download this repository, then click/run **one file** for your OS:
 
-- **Windows:** Double-click **`Run_Windows_BlazeASR.bat`**
-  - *First launch:* Automatically downloads an isolated NuGet Python 3.11 runtime (`portable_python/`), builds `venv/`, installs dependencies, provisions `bin/ffmpeg.exe` + CUDA runtime DLLs, stamps a **`Blaze ASR` shortcut with `logo.ico`** in the folder and on your Desktop, and launches Blaze ASR.
-  - *Every launch after:* Click the branded **`Blaze ASR`** shortcut (or `Run_Windows_BlazeASR.bat`) to launch silently in `<10 ms` with zero console window.
+- **Windows:** Double-click **`Run_Windows_BlazeASR.bat`** *(Full Batch Transcriber)* or **`Launch-blaze-voice-to-text.bat`** *(Floating Voice-to-Text Bar Only)*
+  - *First launch:* Automatically downloads an isolated NuGet Python 3.11 runtime (`portable_python/`), builds `venv/`, installs dependencies, provisions `bin/ffmpeg.exe` + CUDA runtime DLLs, stamps branded shortcuts with `logo.ico`, and launches Blaze ASR.
+  - *Every launch after:* Click the branded **`Blaze ASR`** / **`Blaze Voice-to-Text`** shortcut (or `.bat` file) to launch silently in `<10 ms` with zero console window. You can also switch between the full app and floating bar anytime via the **`🎙 Voice-to-Text`** header button.
   - *Repair environment (optional):* Run `Run_Windows_BlazeASR.bat /repair` from a terminal to rebuild `venv/` and refresh shortcuts cleanly.
-- **Linux / macOS:** Run **`./run_linux_blazeASR.sh`** *(ensure `ffmpeg` is installed via `apt` or `brew`)*
+- **Linux / macOS:** Run **`./run_linux_blazeASR.sh`** *(Full GUI)* or **`./launch_linux_voice_to_text.sh`** *(Floating Voice-to-Text Bar)* *(ensure `ffmpeg` is installed via `apt` or `brew`)*
   - *First launch:* Creates `venv/`, installs lean dependencies, and generates a branded `Blaze_ASR.desktop` launcher on Linux.
-  - *Every launch after:* Launches Blaze ASR directly. Pass `./run_linux_blazeASR.sh --repair` to rebuild `venv/`.
+  - *Every launch after:* Launches Blaze ASR directly. Pass `--repair` to rebuild `venv/`.
+
+### Option C — Headless Terminal / Scripted Usage (Zero GUI)
+Developers and OS agent harnesses can invoke Blaze ASR headlessly without opening any GUI window (and if you need custom CLI subcommands or automation flags for your own pipeline, point any coding LLM at `run_headless_cli()` in `app.py` to tailor a custom CLI wrapper in seconds):
+
+```powershell
+# List detected GPU/CPU device and locally installed GGUF & Faster-Whisper models (JSON)
+.\venv\Scripts\python.exe app.py --list-models
+
+# Transcribe file(s) or a folder headlessly (writes .txt/.srt or prints plain text via --stdout)
+.\venv\Scripts\python.exe app.py --transcribe "Sample Audio\test_audio.wav" --formats txt,srt
+.\venv\Scripts\python.exe app.py --transcribe "Sample Audio\test_audio.wav" --stdout
+```
 
 ---
 
@@ -121,10 +136,13 @@ Blaze ASR includes a zero-dependency JSON-RPC 2.0 stdio MCP server so local AI c
 
 ```text
 BlazeASR/
-├── Run_Windows_BlazeASR.bat # Windows 1-click setup & silent daily launcher (/repair supported)
-├── run_linux_blazeASR.sh    # Linux/macOS 1-click setup & launcher (--repair supported)
-├── app.py                   # Main PySide6 GUI, batch workers, BYOK client & MCP server
-├── requirements.txt         # Lean runtime Python dependencies
+├── Run_Windows_BlazeASR.bat        # Windows 1-click setup & silent full-GUI launcher (/repair supported)
+├── Launch-blaze-voice-to-text.bat  # Windows 1-click silent floating Voice-to-Text launcher
+├── run_linux_blazeASR.sh           # Linux/macOS 1-click full-GUI launcher (--repair supported)
+├── launch_linux_voice_to_text.sh   # Linux/macOS 1-click floating Voice-to-Text launcher
+├── app.py                          # Main PySide6 GUI, batch workers, BYOK client, headless CLI & MCP server
+├── voice_to_text.py                # Warm-VRAM Voice-to-Text engine, Win32 paste shield & floating widget
+├── requirements.txt                # Lean runtime Python dependencies
 ├── logo.ico                 # Application window & executable icon
 ├── scripts/
 │   ├── build.ps1           # Windows maintainer release builder (--onedir + zip)

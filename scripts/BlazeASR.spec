@@ -22,6 +22,8 @@ a = Analysis(
         "faster_whisper",
         "soundfile",
         "huggingface_hub",
+        "voice_to_text",
+        "PySide6.QtMultimedia",
     ],
     hookspath=[],
     hooksconfig={},

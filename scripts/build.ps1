@@ -1,4 +1,4 @@
-# scripts/build.ps1 — Blaze ASR Maintainer Release Builder (--onedir fast-launch distribution)
+﻿# scripts/build.ps1 — Blaze ASR Maintainer Release Builder (--onedir fast-launch distribution)
 # Creates a self-contained portable folder & zip with bundled CUDA, FFmpeg, CrispASR, and dependencies.
 # Preserves healthy Python 3.11 venv by default (pass -Repair to recreate venv).
 param(
@@ -131,10 +131,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 if (Test-Path -Path "build") { Remove-Item "build" -Recurse -Force }
 
-# Prepare empty portable folders next to BlazeASR.exe for end users
+# Prepare empty portable folders & 1-click Voice-to-Text launcher next to BlazeASR.exe
 New-Item -ItemType Directory -Force -Path "dist\BlazeASR\models\faster" | Out-Null
 New-Item -ItemType Directory -Force -Path "dist\BlazeASR\models\gguf" | Out-Null
 New-Item -ItemType Directory -Force -Path "dist\BlazeASR\logs" | Out-Null
+Set-Content -Path "dist\BlazeASR\Launch-blaze-voice-to-text.bat" -Value "@echo off`r`nstart `"`" `"%~dp0BlazeASR.exe`" --voice-to-text`r`n" -Encoding ASCII
 
 # -- Step 6: Package portable folder into BlazeASR-Windows.zip ---------------
 Write-Host "[6/6] Packaging dist\BlazeASR into BlazeASR-Windows.zip..." -ForegroundColor Green

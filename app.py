@@ -3928,6 +3928,8 @@ class BlazeASRApp(QMainWindow):
         self._progress_anim: QPropertyAnimation | None = None
         self._cancelling: bool = False
         self._closing: bool = False
+        self._force_quit: bool = False
+        self._vtt_ctrl = None
         self._last_insights_files: list[str] = []
         self._last_output_dir: str | None = None
 
@@ -3993,6 +3995,15 @@ class BlazeASRApp(QMainWindow):
         header.addWidget(self._device_lbl)
 
         header.addSpacing(10)
+        self._btn_vtt = QPushButton("🎙 Voice-to-Text")
+        self._btn_vtt.setProperty("class", "smallBtn")
+        self._btn_vtt.setToolTip(
+            "Switch to compact floating Voice-to-Text bar (Speak → Hold → Paste into any active window)"
+        )
+        self._btn_vtt.clicked.connect(self.switch_to_voice_to_text)
+        header.addWidget(self._btn_vtt)
+
+        header.addSpacing(8)
         self._btn_theme = QPushButton("☀️ Light")
         self._btn_theme.setProperty("class", "smallBtn")
         self._btn_theme.setToolTip("Switch between Dark and Light appearance")
@@ -4350,12 +4361,17 @@ class BlazeASRApp(QMainWindow):
             f'<span style="color:{_theme_color("ok")};">●</span>  {self._device_label}'
         )
         self._btn_theme.setText("🌙 Dark" if resolved == "light" else "☀️ Light")
+        if self._vtt_ctrl is not None:
+            self._vtt_ctrl.apply_theme(resolved)
 
-    def _toggle_theme(self) -> None:
-        next_mode = "light" if self._theme == "dark" else "dark"
+    def _set_theme_mode(self, next_mode: str) -> None:
         self.settings.setValue("ui/theme", next_mode)
         self.settings.sync()
         self.apply_theme(next_mode)
+
+    def _toggle_theme(self) -> None:
+        next_mode = "light" if self._theme == "dark" else "dark"
+        self._set_theme_mode(next_mode)
 
     # ══════════════════════════════════════════════════════════════════════
     # REFRESH / MODELS
@@ -4443,6 +4459,8 @@ class BlazeASRApp(QMainWindow):
         idx = self._model_combo.findText(candidate_path)
         if idx >= 0:
             self._model_combo.setCurrentIndex(idx)
+        if self._vtt_ctrl is not None:
+            self._vtt_ctrl.refresh_after_download()
 
     def _save_format_preferences(self) -> None:
         selected = [ext for cb, ext in self._format_checkboxes if cb.isChecked()]
@@ -4537,6 +4555,8 @@ class BlazeASRApp(QMainWindow):
             idx = self._model_combo.findText(model_name, Qt.MatchContains)
         if idx >= 0:
             self._model_combo.setCurrentIndex(idx)
+        if self._vtt_ctrl is not None:
+            self._vtt_ctrl.refresh_after_download()
 
     def _on_download_error(self, msg: str) -> None:
         self._spinner.stop()
@@ -4745,6 +4765,18 @@ class BlazeASRApp(QMainWindow):
                         "Enter a BYOK API key (or switch Provider to Local LLM) to run AI Insights.",
                     )
                     return
+
+        # Yield any warm Voice-to-Text VRAM before loading a bulk transcription model
+        if self._vtt_ctrl is not None:
+            if self._vtt_ctrl.recorder.is_recording:
+                QMessageBox.information(
+                    self,
+                    "Voice-to-Text Recording Active",
+                    "Stop your active Voice-to-Text recording before starting a batch transcription.",
+                )
+                return
+            if self._vtt_ctrl.engine.is_warm:
+                self._vtt_ctrl.engine.unload_vram_sync()
 
         # ── Switch to Cancel mode & lock controls ─────────────────────────
         self._cancelling = False
@@ -5087,8 +5119,73 @@ class BlazeASRApp(QMainWindow):
         self._refresh_models()
         self._update_go_state()
 
+    # ══════════════════════════════════════════════════════════════════════
+    # VOICE-TO-TEXT HAND-OFF & LIFECYCLE
+    # ══════════════════════════════════════════════════════════════════════
+    def _ensure_vtt_controller(self):
+        if self._vtt_ctrl is None:
+            from voice_to_text import VoiceToTextController
+
+            icon_path = BUNDLE_ROOT / "logo.ico"
+            self._vtt_ctrl = VoiceToTextController(
+                settings=self.settings,
+                bin_dir=BIN_DIR,
+                models_faster_dir=MODELS_FASTER_DIR,
+                models_gguf_dir=MODELS_GGUF_DIR,
+                crispasr_cache_dir=CRISPASR_CACHE_DIR,
+                icon_path=icon_path if icon_path.exists() else None,
+                scan_models_fn=scan_models,
+                validate_model_fn=validate_model,
+                detect_gpu_fn=detect_gpu,
+                popen_kwargs_fn=_popen_kwargs,
+                on_theme_change=self._set_theme_mode,
+                on_quit_requested=self._quit_entire_app,
+                parent=self,
+            )
+            self._vtt_ctrl.sig_open_full_app.connect(self.restore_from_voice_to_text)
+            self._vtt_ctrl.sig_download_model.connect(self._open_for_vtt_download)
+        return self._vtt_ctrl
+
+    def switch_to_voice_to_text(self) -> None:
+        """Hide bulk window and open the compact floating Voice-to-Text bar + System Tray."""
+        if self._worker and self._worker.isRunning():
+            QMessageBox.information(
+                self,
+                "Batch Transcription Running",
+                "Wait for the active batch transcription to finish (or press Cancel) "
+                "before switching GPU VRAM to Voice-to-Text mode.",
+            )
+            return
+        qapp = QApplication.instance()
+        if isinstance(qapp, QApplication):
+            qapp.setQuitOnLastWindowClosed(False)
+        ctrl = self._ensure_vtt_controller()
+        self.hide()
+        gc.collect()
+        ctrl.show_voice_to_text()
+
+    def restore_from_voice_to_text(self) -> None:
+        """Re-open the full Blaze ASR batch transcriber window."""
+        self.show()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _open_for_vtt_download(self) -> None:
+        self.restore_from_voice_to_text()
+        QTimer.singleShot(100, self._on_download)
+
+    def _quit_entire_app(self) -> None:
+        self._force_quit = True
+        if self._vtt_ctrl is not None:
+            self._vtt_ctrl.shutdown()
+        self.close()
+        qapp = QApplication.instance()
+        if isinstance(qapp, QApplication):
+            qapp.quit()
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._dl_worker and self._dl_worker.isRunning():
+        if not self._force_quit and self._dl_worker and self._dl_worker.isRunning():
             reply = QMessageBox.question(
                 self,
                 "Download in Progress",
@@ -5101,12 +5198,29 @@ class BlazeASRApp(QMainWindow):
                 return
             self._dl_worker.wait(2000)
 
+        # If Floating Voice-to-Text bar is actively on screen and user just closed the bulk window,
+        # keep Voice-to-Text alive smoothly instead of killing their dictation session.
+        if (
+            not self._force_quit
+            and self._vtt_ctrl is not None
+            and self._vtt_ctrl.widget.isVisible()
+            and not (self._worker and self._worker.isRunning())
+        ):
+            event.ignore()
+            self.hide()
+            return
+
         self._closing = True
         if self._worker and self._worker.isRunning():
             log.info("Window closing — cancelling worker and flushing partial output.")
             self._worker.cancel()
             self._worker.wait(5000)
+        if self._vtt_ctrl is not None:
+            self._vtt_ctrl.shutdown()
         event.accept()
+        qapp = QApplication.instance()
+        if isinstance(qapp, QApplication):
+            qapp.quit()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -5298,13 +5412,231 @@ def run_mcp_stdio_server() -> int:
     return 0
 
 
+def _attach_parent_console_for_cli() -> None:
+    """Re-bind stdout/stderr to caller terminal when frozen BlazeASR.exe (console=False) runs CLI flags."""
+    if not IS_WINDOWS or not getattr(sys, "frozen", False):
+        return
+    try:
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    except Exception:
+        pass
+
+
+def run_headless_cli(argv: list[str]) -> int:
+    """Zero-GUI headless CLI for listing local models and batch-transcribing media files/folders."""
+    import argparse
+
+    _attach_parent_console_for_cli()
+    parser = argparse.ArgumentParser(
+        prog="BlazeASR",
+        description="Blaze ASR — Headless Local GPU/CPU Transcription & Voice-to-Text Launcher",
+    )
+    parser.add_argument(
+        "--voice-to-text",
+        "--vtt",
+        action="store_true",
+        help="Launch directly into the compact floating Voice-to-Text bar + System Tray (no main window).",
+    )
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="List locally installed GGUF (CrispASR) and Faster-Whisper models as JSON and exit.",
+    )
+    parser.add_argument(
+        "--transcribe",
+        nargs="+",
+        metavar="PATH",
+        help="Headless transcription of one or more media files or folders (zero GUI).",
+    )
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "gguf", "faster"],
+        default="auto",
+        help="ASR engine for --transcribe (default: auto based on CUDA availability & installed models).",
+    )
+    parser.add_argument(
+        "--model",
+        default="",
+        help="Model name or path for --transcribe (defaults to first installed model for selected engine).",
+    )
+    parser.add_argument(
+        "--formats",
+        default="txt,srt",
+        help="Comma-separated output formats: txt,srt,vtt,vtt.txt,md,json (default: txt,srt).",
+    )
+    parser.add_argument(
+        "--grouping",
+        type=float,
+        default=0.0,
+        help="Timestamp grouping interval in seconds (default: 0 = raw).",
+    )
+    parser.add_argument(
+        "--language",
+        default="auto",
+        help="Spoken language code, e.g. 'en', 'es', or 'auto' (default: auto).",
+    )
+    parser.add_argument(
+        "--diarize",
+        action="store_true",
+        help="Enable speaker diarization (GGUF CrispASR engine).",
+    )
+    parser.add_argument(
+        "--stdout",
+        action="store_true",
+        help="Print raw plain-text transcript directly to stdout.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.list_models:
+        dev, ctype, lbl = detect_gpu()
+        payload = {
+            "device": dev,
+            "compute_type": ctype,
+            "device_label": lbl,
+            "gguf_models": scan_models("gguf"),
+            "faster_whisper_models": scan_models("faster"),
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    if not args.transcribe:
+        parser.print_help()
+        return 0
+
+    files = collect_media_files(args.transcribe, recursive=True)
+    if not files:
+        sys.stderr.write("Error: No supported audio/video files found in provided path(s).\n")
+        return 1
+
+    dev, ctype, _lbl = detect_gpu()
+    eng = args.engine
+    if eng == "auto":
+        if dev == "cuda" and scan_models("gguf"):
+            eng = "gguf"
+        elif scan_models("faster"):
+            eng = "faster"
+        elif scan_models("gguf"):
+            eng = "gguf"
+        else:
+            sys.stderr.write(f"Error: No local models installed in {MODELS_DIR}.\n")
+            return 1
+
+    mdl = args.model
+    if not mdl:
+        avail = scan_models(eng)
+        if not avail:
+            sys.stderr.write(f"Error: No local '{eng}' models found in {MODELS_DIR}.\n")
+            return 1
+        mdl = avail[0]
+
+    ok_m, reason_m = validate_model(eng, mdl)
+    if not ok_m:
+        sys.stderr.write(f"Error: {reason_m}\n")
+        return 1
+
+    fmt_tokens = [
+        ("." + f.strip().lstrip("."))
+        for f in str(args.formats).split(",")
+        if f.strip()
+    ]
+    valid_exts = {".txt", ".srt", ".vtt", ".vtt.txt", ".md", ".json"}
+    fmts = [f for f in fmt_tokens if f in valid_exts]
+
+    cand_m = Path(mdl)
+    wmodel = None
+    if eng == "faster":
+        from faster_whisper import WhisperModel
+
+        mpath = str(cand_m if cand_m.is_absolute() else (MODELS_FASTER_DIR / mdl))
+        wmodel = WhisperModel(mpath, device="cpu", compute_type="int8")
+    else:
+        mpath = str(cand_m if cand_m.is_absolute() else (MODELS_GGUF_DIR / mdl))
+
+    exit_code = 0
+    for idx, fp in enumerate(files, 1):
+        if not args.stdout:
+            print(f"[{idx}/{len(files)}] Transcribing {Path(fp).name} ({eng}: {Path(mpath).name})…", flush=True)
+        try:
+            audio = decode_audio_with_ffmpeg(fp, sample_rate=16000)
+            dur_s = float(len(audio)) / 16000.0
+            if eng == "faster":
+                kw = {} if args.language == "auto" else {"language": args.language}
+                segs, _info = wmodel.transcribe(audio, **kw)
+                chunks = [
+                    {"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()}
+                    for s in segs
+                    if s.text and s.text.strip()
+                ]
+            else:
+                gworker = GGUFTranscriptionWorker(
+                    model_path=mpath,
+                    filepaths=[fp],
+                    formats=[],
+                    diarize=args.diarize,
+                    language=args.language,
+                )
+                crisp_exe = BIN_DIR / ("crispasr.exe" if IS_WINDOWS else "crispasr")
+                chunks = gworker._transcribe_single_gguf(crisp_exe, audio, 0, 1, "", Path(fp).name)
+
+            written: list[str] = []
+            for ext in fmts:
+                out_p = _output_path(fp, ext)
+                if ext == ".srt":
+                    written.extend(write_srt(chunks, out_p, grouping_sec=args.grouping))
+                elif ext == ".vtt":
+                    written.extend(write_vtt(chunks, out_p, grouping_sec=args.grouping))
+                elif ext == ".vtt.txt":
+                    written.extend(write_vtt_txt(chunks, out_p, grouping_sec=args.grouping))
+                elif ext == ".txt":
+                    written.extend(write_txt(chunks, out_p, grouping_sec=args.grouping))
+                elif ext == ".md":
+                    written.extend(
+                        write_md(
+                            chunks,
+                            out_p,
+                            grouping_sec=args.grouping,
+                            metadata={"source_file": Path(fp).name, "engine": eng, "model": Path(mpath).name, "duration_sec": dur_s},
+                        )
+                    )
+                elif ext == ".json":
+                    written.extend(
+                        write_json(
+                            chunks,
+                            out_p,
+                            grouping_sec=args.grouping,
+                            metadata={"source_file": Path(fp).name, "engine": eng, "model": Path(mpath).name, "duration_sec": dur_s},
+                        )
+                    )
+            if args.stdout:
+                print(" ".join(str(c.get("text", "")).strip() for c in chunks if str(c.get("text", "")).strip()))
+            else:
+                print(f"    ✓ Saved: {', '.join(Path(w).name for w in written)}", flush=True)
+        except Exception as exc:
+            exit_code = 1
+            sys.stderr.write(f"    ✗ Failed {fp}: {exc}\n")
+
+    del wmodel
+    return exit_code
+
+
 if __name__ == "__main__":
     multiprocessing.freeze_support()
     if "--mcp-server" in sys.argv:
         sys.exit(run_mcp_stdio_server())
+    _cli_triggers = {"--transcribe", "--list-models", "--help", "-h", "--cli-help"}
+    if any(arg in _cli_triggers for arg in sys.argv[1:]):
+        _clean_argv = ["--" + "help" if a == "--cli-help" else a for a in sys.argv[1:]]
+        sys.exit(run_headless_cli(_clean_argv))
+
+    _vtt_only = ("--voice-to-text" in sys.argv[1:]) or ("--vtt" in sys.argv[1:])
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     _apply_app_theme("dark")
     window = BlazeASRApp()
-    window.show()
+    if _vtt_only:
+        window.switch_to_voice_to_text()
+    else:
+        window.show()
     sys.exit(app.exec())
