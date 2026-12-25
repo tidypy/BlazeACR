@@ -29,6 +29,7 @@ By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB na
 | **Batch Queue Overhead** | Reloads multi-GB model weights per file | **Single-load VRAM persistence** (`0s` reload across 100+ queued files) |
 | **Tight VRAM Resilience** | Crashes with `CUDA out of memory` | **Auto OOM step-down** (`float16` → `int8_float16` → `int8` → `cpu`) |
 | **Post-Analysis Insights** | Heavy LLM SDKs or cloud-locked pipelines | **`~0.8s–2.8s`** stdlib HTTPS (`gemini-3.5-flash-lite` / NIM / Fireworks / Local) |
+| **OS-Wide Voice-to-Text** | Cloud dictation subscriptions or focus-stealing overlays | **`~265 ms` warm local paste** · `WS_EX_NOACTIVATE` cursor lock · **`0 MB` idle VRAM** |
 
 ---
 
@@ -49,7 +50,7 @@ By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB na
   - Every output writer automatically splits marathon transcripts into `<10 MB` parts (`_part_001_of_N`) for downstream RAG, LLM, and document-upload compatibility.
 - **Local OS-Wide Voice-to-Text (`🎙 Voice-to-Text` Floating Sidecar & Standalone Launcher)**
   - **Record / Pause → Hover Preview → Paste Anywhere (Zero Focus Theft):** Click **`🔴 Record`** on the sleek single-row floating sidecar (built with Win32 `WS_EX_NOACTIVATE` so clicking buttons never removes the flashing text cursor from Chrome, Kilo Code, VS Code, Jarvis, or terminals) and click **`⏸ Pause`** to hold your sentence (click **`🔴 Record`** again anytime to append more thoughts). Hovering anywhere over the sidecar immediately pops up the held sentence, and clicking **`📋 Paste`** injects clean plain UTF-8 text wherever your cursor is flashing (preserving & restoring your prior clipboard).
-  - **Independent Lightweight Model Switcher & Configurable VRAM Auto-Clear:** Switch models on the fly from the floating bar chip (`🔥 Parakeet 0.6B ▾`) or System Tray without disturbing your bulk transcriber model. Defaults to **Auto-Clear Idle VRAM** (with parallel **wake-while-speaking** warmup on `🎙 Speak`), configurable under **`⚙ → 🧠 VRAM Behavior`** (*Auto-Clear 5 min*, *Auto-Clear 15 min*, *Clear Immediately After Paste*, or *Keep Pinned in VRAM*).
+  - **Independent Lightweight Model Switcher & Configurable VRAM Auto-Clear:** Switch models on the fly from the floating bar chip (`🔥 Parakeet 0.6B ▾`) or System Tray without disturbing your bulk transcriber model. Defaults to **Auto-Clear Idle VRAM** (with parallel **wake-while-speaking** warmup on `🔴 Record`), configurable under **`⚙ → 🧠 VRAM Behavior`** (*Auto-Clear 5 min*, *Auto-Clear 15 min*, *Clear Immediately After Paste*, or *Keep Pinned in VRAM*).
 - **Validated Bring Your Own Model (`BYOM...`)**
   - Point Blaze ASR to external CTranslate2 model directories or `.gguf` ASR weights anywhere on disk without duplicating multi-gigabyte files. Incompatible formats (e.g., raw PyTorch `.safetensors` or text-only LLMs) are caught upfront with actionable guidance.
 - **Enterprise Dark & Light Mode Toggle (`☀️ Light` / `🌙 Dark`)**
