@@ -5144,7 +5144,38 @@ class BlazeASRApp(QMainWindow):
             )
             self._vtt_ctrl.sig_open_full_app.connect(self.restore_from_voice_to_text)
             self._vtt_ctrl.sig_download_model.connect(self._open_for_vtt_download)
+            self._vtt_ctrl.sig_connect_chrome.connect(self.connect_chrome_extension)
         return self._vtt_ctrl
+
+    def connect_chrome_extension(self) -> None:
+        """1-click registration of the Chrome / Edge / Brave Native Messaging host."""
+        from chrome_native_host import register_chrome_native_host
+
+        prev_id = str(self.settings.value("chrome/extension_id", "")).strip()
+        ext_id, ok = QInputDialog.getText(
+            self,
+            "Connect Blaze ASR Chrome Extension",
+            "Paste your Blaze ASR Chrome Extension ID (32 lowercase letters shown in the extension side panel\n"
+            "or at chrome://extensions) to allow Chrome / Edge / Brave to silently wake Blaze ASR locally:",
+            QLineEdit.Normal,
+            prev_id,
+        )
+        if not ok or not ext_id.strip():
+            return
+        try:
+            manifest_path, browsers = register_chrome_native_host(RUNTIME_ROOT, [ext_id.strip()])
+            self.settings.setValue("chrome/extension_id", ext_id.strip())
+            self.settings.sync()
+            b_list = ", ".join(browsers) if browsers else "Local manifest written"
+            QMessageBox.information(
+                self,
+                "Chrome Extension Connected",
+                f"✓ Registered Blaze ASR Native Host for:\n{b_list}\n\n"
+                f"Manifest: {manifest_path}\n\n"
+                "Click Reconnect in the Blaze Chrome Side Panel to start dictating locally with zero servers!",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Chrome Connection Failed", str(exc))
 
     def switch_to_voice_to_text(self) -> None:
         """Hide bulk window and open the compact floating Voice-to-Text bar + System Tray."""
@@ -5623,6 +5654,38 @@ def run_headless_cli(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    if "--native-host" in sys.argv:
+        from chrome_native_host import run_native_messaging_host
+
+        sys.exit(
+            run_native_messaging_host(
+                runtime_root=RUNTIME_ROOT,
+                bin_dir=BIN_DIR,
+                models_faster_dir=MODELS_FASTER_DIR,
+                models_gguf_dir=MODELS_GGUF_DIR,
+                crispasr_cache_dir=CRISPASR_CACHE_DIR,
+                scan_models_fn=scan_models,
+                validate_model_fn=validate_model,
+                detect_gpu_fn=detect_gpu,
+                popen_kwargs_fn=_popen_kwargs,
+            )
+        )
+    if "--register-chrome" in sys.argv:
+        _attach_parent_console_for_cli()
+        from chrome_native_host import register_chrome_native_host
+
+        idx = sys.argv.index("--register-chrome")
+        ext_ids = [a for a in sys.argv[idx + 1 :] if not a.startswith("-")]
+        if not ext_ids:
+            sys.stderr.write("Usage: app.py --register-chrome <32-char-chrome-extension-id>\n")
+            sys.exit(1)
+        try:
+            mpath, browsers = register_chrome_native_host(RUNTIME_ROOT, ext_ids)
+            print(f"Registered Chrome Native Host: {mpath} ({', '.join(browsers)})")
+            sys.exit(0)
+        except Exception as exc:
+            sys.stderr.write(f"Error: {exc}\n")
+            sys.exit(1)
     if "--mcp-server" in sys.argv:
         sys.exit(run_mcp_stdio_server())
     _cli_triggers = {"--transcribe", "--list-models", "--help", "-h", "--cli-help"}

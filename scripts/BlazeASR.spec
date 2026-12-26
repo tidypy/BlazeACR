@@ -23,6 +23,7 @@ a = Analysis(
         "soundfile",
         "huggingface_hub",
         "voice_to_text",
+        "chrome_native_host",
         "PySide6.QtMultimedia",
     ],
     hookspath=[],

@@ -51,6 +51,9 @@ By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB na
 - **Local OS-Wide Voice-to-Text (`🎙 Voice-to-Text` Floating Sidecar & Standalone Launcher)**
   - **Record / Pause → Hover Preview → Paste Anywhere (Zero Focus Theft):** Click **`🔴 Record`** on the sleek single-row floating sidecar (built with Win32 `WS_EX_NOACTIVATE` so clicking buttons never removes the flashing text cursor from Chrome, Kilo Code, VS Code, Jarvis, or terminals) and click **`⏸ Pause`** to hold your sentence (click **`🔴 Record`** again anytime to append more thoughts). Hovering anywhere over the sidecar immediately pops up the held sentence, and clicking **`📋 Paste`** injects clean plain UTF-8 text wherever your cursor is flashing (preserving & restoring your prior clipboard).
   - **Independent Lightweight Model Switcher & Configurable VRAM Auto-Clear:** Switch models on the fly from the floating bar chip (`🔥 Parakeet 0.6B ▾`) or System Tray without disturbing your bulk transcriber model. Defaults to **Auto-Clear Idle VRAM** (with parallel **wake-while-speaking** warmup on `🔴 Record`), configurable under **`⚙ → 🧠 VRAM Behavior`** (*Auto-Clear 5 min*, *Auto-Clear 15 min*, *Clear Immediately After Paste*, or *Keep Pinned in VRAM*).
+- **Chrome / Edge / Brave Manifest V3 Companion Extension (`extension/` + `--native-host`)**
+  - **Zero Servers, Zero Ports, Silent On-Demand Launch:** Uses Chrome Native Messaging (`com.blazeasr.native`) so clicking the Blaze toolbar icon in Chrome silently wakes a headless GPU/CPU backend over stdio—no visible window, no open localhost port, and `0 MB` idle VRAM when closed.
+  - **1-Click Setup & Store Ready:** Connect via **`⚙ → 🌐 Connect Chrome Extension…`** (or `app.py --register-chrome <EXT_ID>`). See [docs/CHROME_EXTENSION_STORE.md](docs/CHROME_EXTENSION_STORE.md) for local Load Unpacked & Chrome Web Store packaging instructions.
 - **Validated Bring Your Own Model (`BYOM...`)**
   - Point Blaze ASR to external CTranslate2 model directories or `.gguf` ASR weights anywhere on disk without duplicating multi-gigabyte files. Incompatible formats (e.g., raw PyTorch `.safetensors` or text-only LLMs) are caught upfront with actionable guidance.
 - **Enterprise Dark & Light Mode Toggle (`☀️ Light` / `🌙 Dark`)**
@@ -143,6 +146,8 @@ BlazeASR/
 ├── launch_linux_voice_to_text.sh   # Linux/macOS 1-click floating Voice-to-Text launcher
 ├── app.py                          # Main PySide6 GUI, batch workers, BYOK client, headless CLI & MCP server
 ├── voice_to_text.py                # Warm-VRAM Voice-to-Text engine, Win32 paste shield & floating widget
+├── chrome_native_host.py           # Chrome Native Messaging stdio host (--native-host) & 1-click registrar
+├── extension/                      # Zero-build Manifest V3 Chrome Side Panel extension (Web Store ready)
 ├── requirements.txt                # Lean runtime Python dependencies
 ├── logo.ico                 # Application window & executable icon
 ├── scripts/

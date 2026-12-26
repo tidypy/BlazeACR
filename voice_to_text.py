@@ -1391,6 +1391,7 @@ class VoiceToTextWidget(QWidget):
 
     sig_request_full_app = Signal()
     sig_request_download = Signal()
+    sig_request_chrome_connect = Signal()
     sig_request_quit = Signal()
 
     def __init__(
@@ -1939,6 +1940,9 @@ class VoiceToTextWidget(QWidget):
         act_theme = menu.addAction(theme_lbl)
         act_theme.triggered.connect(lambda: self._theme_toggle_cb(next_theme))
 
+        act_chrome = menu.addAction("🌐 Connect Chrome Extension…")
+        act_chrome.triggered.connect(self.sig_request_chrome_connect.emit)
+
         act_full = menu.addAction("🗔 Open Full Blaze ASR Transcriber")
         act_full.triggered.connect(self.sig_request_full_app.emit)
 
@@ -2183,6 +2187,7 @@ class VoiceToTextController(QObject):
 
     sig_open_full_app = Signal()
     sig_download_model = Signal()
+    sig_connect_chrome = Signal()
 
     def __init__(
         self,
@@ -2232,6 +2237,7 @@ class VoiceToTextController(QObject):
         )
         self.widget.sig_request_full_app.connect(self.sig_open_full_app.emit)
         self.widget.sig_request_download.connect(self.sig_download_model.emit)
+        self.widget.sig_request_chrome_connect.connect(self.sig_connect_chrome.emit)
         self.widget.sig_request_quit.connect(self._handle_quit)
 
         self.tray: QSystemTrayIcon | None = None

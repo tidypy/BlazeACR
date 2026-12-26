@@ -19,6 +19,9 @@ settings.ini
 scratch/
 *.lnk
 *.desktop
+chrome_native_host.bat
+chrome_native_host.sh
+extension/com.blazeasr.native.json
 
 # Python bytecode
 __pycache__/
