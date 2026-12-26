@@ -43,6 +43,7 @@ IS_WINDOWS = platform.system() == "Windows"
 IS_MACOS = platform.system() == "Darwin"
 
 NATIVE_HOST_NAME = "com.blazeasr.native"
+OFFICIAL_CHROME_EXT_ID = "acdiifpoammlohhabhhdlembbppagbfa"
 
 VRAM_IDLE_SECONDS: dict[str, int | None] = {
     "idle_5m": 300,
@@ -758,14 +759,19 @@ _EXT_ID_RE = re.compile(r"^[a-p]{32}$")
 
 def register_chrome_native_host(
     runtime_root: Path,
-    extension_ids: list[str],
+    extension_ids: list[str] | None = None,
 ) -> tuple[Path, list[str]]:
     """Generate native host wrapper + manifest JSON and register for Chrome/Edge/Brave (user-scope).
 
+    Defaults to the official Chrome Web Store Extension ID when `extension_ids` is empty/None.
     Returns (manifest_path, list_of_registered_browsers).
     """
+    source_ids = list(extension_ids) if extension_ids else []
+    if OFFICIAL_CHROME_EXT_ID not in source_ids:
+        source_ids.insert(0, OFFICIAL_CHROME_EXT_ID)
+
     cleaned_ids: list[str] = []
-    for raw_id in extension_ids:
+    for raw_id in source_ids:
         eid = raw_id.strip().lower()
         # Allow pasting a full chrome-extension://<id>/ URL
         m = re.search(r"([a-p]{32})", eid)

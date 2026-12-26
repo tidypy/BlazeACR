@@ -5149,14 +5149,14 @@ class BlazeASRApp(QMainWindow):
 
     def connect_chrome_extension(self) -> None:
         """1-click registration of the Chrome / Edge / Brave Native Messaging host."""
-        from chrome_native_host import register_chrome_native_host
+        from chrome_native_host import OFFICIAL_CHROME_EXT_ID, register_chrome_native_host
 
-        prev_id = str(self.settings.value("chrome/extension_id", "")).strip()
+        prev_id = str(self.settings.value("chrome/extension_id", OFFICIAL_CHROME_EXT_ID)).strip() or OFFICIAL_CHROME_EXT_ID
         ext_id, ok = QInputDialog.getText(
             self,
             "Connect Blaze ASR Chrome Extension",
-            "Paste your Blaze ASR Chrome Extension ID (32 lowercase letters shown in the extension side panel\n"
-            "or at chrome://extensions) to allow Chrome / Edge / Brave to silently wake Blaze ASR locally:",
+            "Pre-filled with the official Blaze ASR Chrome Web Store Extension ID.\n"
+            "Click OK to allow Chrome / Edge / Brave to silently wake Blaze ASR locally:",
             QLineEdit.Normal,
             prev_id,
         )
@@ -5672,13 +5672,10 @@ if __name__ == "__main__":
         )
     if "--register-chrome" in sys.argv:
         _attach_parent_console_for_cli()
-        from chrome_native_host import register_chrome_native_host
+        from chrome_native_host import OFFICIAL_CHROME_EXT_ID, register_chrome_native_host
 
         idx = sys.argv.index("--register-chrome")
-        ext_ids = [a for a in sys.argv[idx + 1 :] if not a.startswith("-")]
-        if not ext_ids:
-            sys.stderr.write("Usage: app.py --register-chrome <32-char-chrome-extension-id>\n")
-            sys.exit(1)
+        ext_ids = [a for a in sys.argv[idx + 1 :] if not a.startswith("-")] or [OFFICIAL_CHROME_EXT_ID]
         try:
             mpath, browsers = register_chrome_native_host(RUNTIME_ROOT, ext_ids)
             print(f"Registered Chrome Native Host: {mpath} ({', '.join(browsers)})")
