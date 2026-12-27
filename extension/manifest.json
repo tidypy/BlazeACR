@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Blaze ASR: Offline Voice Typing & Local Speech to Text",
   "short_name": "Blaze ASR",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "1-click offline voice typing & private speech to text in Chrome (WebGPU/WASM + optional GPU Turbo). Zero cloud or subscriptions.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -40,7 +40,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["vendor/*"],
+      "resources": ["vendor/*", "vendor/ort/*", "vendor/parakeet/*"],
       "matches": []
     }
   ],

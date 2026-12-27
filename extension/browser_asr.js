@@ -1,10 +1,17 @@
-// Blaze ASR v2.0 — Standalone In-Browser Local ASR Engine (WASM SIMD q8 — 100% Hardware Compatible)
-// Uses 100% locally bundled Transformers.js + ONNX Runtime Web in extension/vendor/.
-// Downloads ONLY quantized .onnx data weights (~39 MB) into Chrome's local Cache API on first use.
+// Blaze ASR v2.1 — Unified In-Browser Local ASR Router (Whisper Tiny/Base + Parakeet Redux)
+// 100% locally bundled runtimes in extension/vendor/ (Transformers.js + MIT Parakeet.js + ORT 1.24.1 WASM).
+// Model weights cache permanently in Chrome's local Cache API for 100% offline dictation.
 
 import { pipeline, env } from "./vendor/transformers.min.js";
+import {
+  PARAKEET_REDUX_ID,
+  isParakeetModelId,
+  isParakeetLoaded,
+  loadParakeetRedux,
+  transcribeParakeetFloat32,
+  unloadParakeetModel,
+} from "./parakeet_browser.js";
 
-// Point ONNX Runtime strictly to our local extension vendor/ files (zero remote JS/WASM!)
 env.allowLocalModels = false;
 env.allowRemoteModels = true;
 env.useBrowserCache = true;
@@ -26,6 +33,12 @@ export const BROWSER_MODELS = [
     multilingual: false,
   },
   {
+    id: PARAKEET_REDUX_ID,
+    label: "🎯 Parakeet Redux (25 Languages — ~152 MB, Best Accuracy)",
+    sizeMb: 152,
+    multilingual: true,
+  },
+  {
     id: "onnx-community/whisper-tiny",
     label: "🌐 Whisper Tiny (99 Languages — ~39 MB)",
     sizeMb: 39,
@@ -33,7 +46,7 @@ export const BROWSER_MODELS = [
   },
   {
     id: "onnx-community/whisper-base.en",
-    label: "🎯 Whisper Base (English — ~73 MB, Higher Accuracy)",
+    label: "🎯 Whisper Base (English — ~73 MB)",
     sizeMb: 73,
     multilingual: false,
   },
@@ -45,6 +58,9 @@ let activeBackend = null;
 let loadingPromise = null;
 
 export function getBrowserEngineState() {
+  if (isParakeetLoaded()) {
+    return { loaded: true, modelId: PARAKEET_REDUX_ID, backend: "parakeet-wasm-simd" };
+  }
   return {
     loaded: Boolean(transcriber),
     modelId: loadedModelId,
@@ -53,6 +69,7 @@ export function getBrowserEngineState() {
 }
 
 export async function unloadBrowserEngine() {
+  await unloadParakeetModel().catch(() => {});
   if (transcriber) {
     try {
       if (typeof transcriber.dispose === "function") {
@@ -67,6 +84,19 @@ export async function unloadBrowserEngine() {
 
 export async function loadBrowserModel(modelId, onProgress) {
   const targetId = modelId || BROWSER_MODELS[0].id;
+
+  if (isParakeetModelId(targetId)) {
+    if (transcriber) await unloadBrowserEngine();
+    const res = await loadParakeetRedux(onProgress);
+    loadedModelId = PARAKEET_REDUX_ID;
+    activeBackend = res.backend;
+    return res;
+  }
+
+  if (isParakeetLoaded()) {
+    await unloadParakeetModel();
+  }
+
   if (transcriber && loadedModelId === targetId) {
     return { ok: true, modelId: loadedModelId, backend: activeBackend };
   }
@@ -76,8 +106,6 @@ export async function loadBrowserModel(modelId, onProgress) {
 
   loadingPromise = (async () => {
     await unloadBrowserEngine();
-    // Use WASM SIMD q8 consistently: exact ~39 MB download, zero WebGPU fp16 driver/shader crashes,
-    // ~200-350 ms phrase latency across Intel, AMD, NVIDIA & Apple Silicon.
     const pipe = await pipeline("automatic-speech-recognition", targetId, {
       device: "wasm",
       dtype: "q8",
@@ -104,6 +132,16 @@ export async function transcribeFloat32(samples16k, modelId, language, onProgres
   }
 
   const targetId = modelId || BROWSER_MODELS[0].id;
+  if (isParakeetModelId(targetId)) {
+    if (transcriber) {
+      try {
+        await transcriber.dispose?.();
+      } catch (_) {}
+      transcriber = null;
+    }
+    return transcribeParakeetFloat32(samples16k, onProgress);
+  }
+
   if (!transcriber || loadedModelId !== targetId) {
     await loadBrowserModel(targetId, onProgress);
   }
