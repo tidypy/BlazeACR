@@ -176,3 +176,20 @@ BlazeASR/
 ## 📄 License
 
 Released under the [MIT License](LICENSE).
+
+---
+
+## Browser Extension
+
+Zero-install, 100% offline **Blaze ASR** for Chrome, Edge, Brave & Chromebooks ([Chrome Web Store](https://chromewebstore.google.com/detail/acdiifpoammlohhabhhdlembbppagbfa)):
+
+### In-Browser CPU Benchmarks (Single-Thread CPU, `Sample Audio/test_audio.wav`)
+
+| Model | Size | Cold Load | 3s Phrase | 6s Phrase | Best For |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **⚡ Whisper Tiny (`q8`)** | **`~39 MB`** | **`~203 ms`** | **`~266 ms`** | **`~281 ms`** | Instant setup & snappiest response |
+| **🎯 Parakeet Redux 1.58-bit (`w2a8`)** | **`~198 MB`** | **`~1,062 ms`** | **`~375 ms`** | **`~656 ms`** | 25 languages, punctuation & technical jargon accuracy (`~8.9×` real-time on 1 CPU thread) |
+
+- **Self-hosted model mirrors (zero third-party link rot):**
+  - Whisper Tiny (`q8`): [`models-v1`](https://github.com/tidypy/BlazeACR/releases/tag/models-v1)
+  - Parakeet Redux 1.58-bit (`w2a8`): [`models-parakeet-v1`](https://github.com/tidypy/BlazeACR/releases/tag/models-parakeet-v1)

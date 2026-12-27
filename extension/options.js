@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS = {
   browserModelReady: false,
   vramPolicy: "idle_5m",
   flushMode: "live_vad",
-  silenceMs: 1200,
+  silenceMs: 700,
   chimeEnabled: true,
   autoSpace: true,
   autoEnter: false,

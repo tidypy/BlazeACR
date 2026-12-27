@@ -80,6 +80,19 @@
           font-size: 11px;
           font-weight: 500;
         }
+        .gear-btn {
+          border: none;
+          background: transparent;
+          color: #8b949e;
+          font-size: 13px;
+          line-height: 1;
+          padding: 0 2px;
+          cursor: pointer;
+          pointer-events: auto;
+        }
+        .gear-btn:hover {
+          color: #00d4aa;
+        }
         @keyframes blazePulse {
           0%, 100% { opacity: 1; transform: scale(1); }
           50% { opacity: 0.45; transform: scale(0.82); }
@@ -90,12 +103,20 @@
         <span class="label">Listening…</span>
         <span class="meter"><span class="meter-fill"></span></span>
         <span class="stop-hint">Stop</span>
+        <button class="gear-btn" type="button" title="Open Blaze ASR Options">⚙</button>
       </div>
     `;
 
     const pill = shadow.querySelector(".pill");
-    // Prevent stealing focus from the active text input when clicking Stop!
+    const gearBtn = shadow.querySelector(".gear-btn");
+    // Prevent stealing focus from the active text input when clicking Stop or Options!
     pill.addEventListener("mousedown", (e) => e.preventDefault());
+    gearBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    gearBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      chrome.runtime.sendMessage({ type: "PILL_OPEN_OPTIONS" }).catch(() => {});
+    });
     pill.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -241,7 +262,7 @@
       if (msg.state === "recording") {
         showState("recording", msg.elapsedSec !== undefined ? `Listening · ${formatSec(msg.elapsedSec)}` : "Listening…");
       } else if (msg.state === "transcribing" || msg.state === "flushing") {
-        showState("transcribing", "Transcribing…");
+        showState("transcribing", msg.label || "Processing…");
       }
       return false;
     }

@@ -28,7 +28,7 @@ let activeSettings = {
   engineMode: "browser", // "browser" (default zero-install) | "desktop" (native host CUDA)
   browserModel: "onnx-community/whisper-tiny.en",
   flushMode: "live_vad", // "live_vad" (Option A) | "on_stop" (Option B)
-  silenceMs: 1200,
+  silenceMs: 700,
   chimeEnabled: true,
   language: "auto",
 };
@@ -348,7 +348,7 @@ async function startCapture(settings) {
     }
 
     if (activeSettings.flushMode === "live_vad") {
-      const targetSilenceMs = Math.max(400, Math.min(3500, Number(activeSettings.silenceMs) || 1200));
+      const targetSilenceMs = Math.max(400, Math.min(3500, Number(activeSettings.silenceMs) || 700));
       const hitSilence = hasSpeechInPhrase && silenceAccumMs >= targetSilenceMs;
       const hitMaxLen = hasSpeechInPhrase && phraseSamples / srcRate >= MAX_PHRASE_SECONDS;
       if (hitSilence || hitMaxLen) {

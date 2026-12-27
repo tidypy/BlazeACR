@@ -10,7 +10,7 @@ const DEFAULT_SETTINGS = {
   browserModelReady: false,
   vramPolicy: "idle_5m",                            // "idle_5m" | "idle_15m" | "after_paste" | "pinned"
   flushMode: "live_vad",                            // "live_vad" (Option A) | "on_stop" (Option B)
-  silenceMs: 1200,
+  silenceMs: 700,
   chimeEnabled: true,
   autoSpace: true,
   autoEnter: false,
@@ -256,6 +256,8 @@ async function startDictation(tab) {
     await sendToTabPill(activeTabId, {
       type: "PILL_SHOW",
       flushMode: settings.flushMode,
+      browserModel: settings.browserModel,
+      engineMode: settings.engineMode,
       state: "recording",
       elapsedSec: 0,
     });
@@ -375,8 +377,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "OFFSCREEN_STATUS") {
     if (activeTabId && msg.state === "transcribing") {
-      sendToTabPill(activeTabId, { type: "PILL_UPDATE", state: "transcribing" });
+      getSettings().then((s) => {
+        const isParakeet =
+          s.engineMode === "browser" && String(s.browserModel || "").toLowerCase().includes("parakeet");
+        sendToTabPill(activeTabId, {
+          type: "PILL_UPDATE",
+          state: "transcribing",
+          label: isParakeet ? "Processing (~3s)…" : "Processing…",
+        });
+      });
     }
+    return false;
+  }
+
+  if (msg.type === "PILL_OPEN_OPTIONS") {
+    chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
     return false;
   }
 
