@@ -7,26 +7,30 @@ import { ParakeetModel } from "./vendor/parakeet/parakeet.js";
 export const PARAKEET_REDUX_ID = "Olicorne/parakeet-tdt-0.6b-v3-redux-onnx";
 
 const CACHE_NAME = "blaze-parakeet-cache-v1";
-const REDUX_BASE = "https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-redux-onnx/resolve/main";
+const REDUX_GH_BASE = "https://github.com/tidypy/BlazeACR/releases/download/models-parakeet-v1";
+const REDUX_HF_BASE = "https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-redux-onnx/resolve/main";
 
 const REDUX_ASSETS = [
   {
     key: "vocab",
     file: "vocab.txt",
-    url: `${REDUX_BASE}/vocab.txt`,
-    approxBytes: 95_000,
+    url: `${REDUX_GH_BASE}/vocab.txt`,
+    fallbackUrl: `${REDUX_HF_BASE}/vocab.txt`,
+    approxBytes: 93_939,
   },
   {
     key: "decoder",
     file: "decoder_joint-model.int8.onnx",
-    url: `${REDUX_BASE}/int8/decoder_joint-model.int8.onnx`,
-    approxBytes: 18_200_000,
+    url: `${REDUX_GH_BASE}/decoder_joint-model.int8.onnx`,
+    fallbackUrl: `${REDUX_HF_BASE}/int8/decoder_joint-model.int8.onnx`,
+    approxBytes: 18_203_490,
   },
   {
     key: "encoder",
     file: "encoder-model.w2a8.onnx",
-    url: `${REDUX_BASE}/w2a8/encoder-model.w2a8.onnx`,
-    approxBytes: 189_900_000,
+    url: `${REDUX_GH_BASE}/encoder-model.w2a8.onnx`,
+    fallbackUrl: `${REDUX_HF_BASE}/w2a8/encoder-model.w2a8.onnx`,
+    approxBytes: 189_893_007,
   },
 ];
 
@@ -44,9 +48,12 @@ async function fetchAndCacheBytes(asset, onFileProgress) {
     }
   }
 
-  const resp = await fetch(asset.url, { credentials: "omit" });
-  if (!resp.ok) {
-    throw new Error(`Failed downloading ${asset.file} (HTTP ${resp.status})`);
+  let resp = await fetch(asset.url, { credentials: "omit" }).catch(() => null);
+  if ((!resp || !resp.ok) && asset.fallbackUrl) {
+    resp = await fetch(asset.fallbackUrl, { credentials: "omit" });
+  }
+  if (!resp || !resp.ok) {
+    throw new Error(`Failed downloading ${asset.file} (HTTP ${resp ? resp.status : "network"})`);
   }
 
   const total = Number(resp.headers.get("content-length")) || asset.approxBytes;
