@@ -1,5 +1,13 @@
 // Blaze ASR v2.0 — Hybrid Setup & Options Controller
-// Supports Standalone In-Browser (WebGPU/WASM zero-install) + Optional Desktop Turbo (CUDA)
+// Downloads & caches the ONNX model DIRECTLY inside this top-level extension tab (zero service-worker timeout!)
+
+import { loadBrowserModel, transcribeFloat32, unloadBrowserEngine } from "./browser_asr.js";
+
+// Break out of embedded chrome://extensions/?options=<id> iframe so mic permission
+// always binds directly to top-level chrome-extension://<id>
+if (window.top !== window.self) {
+  chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
+}
 
 const DEFAULT_SETTINGS = {
   engineMode: "browser",
@@ -115,8 +123,8 @@ async function refreshMicStatus() {
     const perm = await navigator.permissions.query({ name: "microphone" });
     if (perm.state === "granted") {
       el.micStatus.textContent = "✓ Granted — ready for 1-click dictation";
-      el.btnEnableMic.textContent = "✓ Mic Enabled";
-      el.btnEnableMic.disabled = true;
+      el.btnEnableMic.textContent = "✓ Mic Enabled (Re-Test)";
+      el.btnEnableMic.disabled = false;
       chrome.storage.local.set({ micGranted: true });
       return;
     }
@@ -164,10 +172,9 @@ el.btnEnableTabs.addEventListener("click", async () => {
   }
 });
 
-// ── Standalone In-Browser Model Download (Live Progress) ───────────────────
-chrome.runtime.onMessage.addListener((msg) => {
-  if (!msg || msg.type !== "OFFSCREEN_MODEL_PROGRESS") return;
-  const info = msg.info || {};
+// ── Direct In-Page Model Download (Zero Service-Worker / Offscreen Hop!) ───
+function renderDownloadProgress(info) {
+  if (!info) return;
   el.dlProgressWrap.classList.remove("hidden");
   if (typeof info.progress === "number") {
     const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
@@ -179,39 +186,130 @@ chrome.runtime.onMessage.addListener((msg) => {
     el.dlProgressFill.style.width = "100%";
     el.dlProgressText.textContent = "✓ Model cached locally and ready offline!";
   }
-});
+}
 
-el.btnDownloadBrowserModel.addEventListener("click", () => {
+el.btnDownloadBrowserModel.addEventListener("click", async () => {
   const modelId = el.browserModelSelect.value;
   el.btnDownloadBrowserModel.disabled = true;
-  el.btnDownloadBrowserModel.textContent = "⏳ Loading…";
+  el.btnDownloadBrowserModel.textContent = "⏳ Downloading…";
   el.dlProgressWrap.classList.remove("hidden");
-  el.dlProgressFill.style.width = "5%";
-  el.dlProgressText.textContent = "Initializing WebGPU / WASM engine…";
+  el.dlProgressFill.style.width = "4%";
+  el.dlProgressText.textContent = "Initializing local WASM SIMD speech engine…";
   setBadge("", "Downloading…");
 
-  chrome.runtime.sendMessage({ type: "PRELOAD_BROWSER_MODEL", modelId }, (res) => {
-    el.btnDownloadBrowserModel.disabled = false;
-    el.btnDownloadBrowserModel.textContent = "⬇ Download & Cache Model";
-    if (!res || !res.ok) {
-      el.dlProgressText.textContent = `Error: ${(res && res.error) || "Download failed"}`;
-      setBadge("err", "Load Failed");
-      return;
-    }
+  try {
+    const res = await loadBrowserModel(modelId, renderDownloadProgress);
     el.dlProgressFill.style.width = "100%";
-    const devLabel = String(res.backend || "wasm").toUpperCase();
+    const devLabel = String(res.backend || "wasm-simd").toUpperCase();
     el.dlProgressText.textContent = `✓ Ready offline (${devLabel}): ${res.modelId}`;
     setBadge("ok", `Ready · ${devLabel}`);
     chrome.storage.local.set({ browserModel: modelId, browserModelReady: true });
-    showToast(`✓ Cached in browser (${devLabel})! Click the toolbar icon to speak.`);
+    showToast(`✓ Cached in Chrome (${devLabel})! Try '🎙 Speak Test' right below.`);
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    el.dlProgressText.textContent = `Error: ${msg}`;
+    setBadge("err", "Load Failed");
+  } finally {
+    el.btnDownloadBrowserModel.disabled = false;
+    el.btnDownloadBrowserModel.textContent = "⬇ Download & Cache Model";
+  }
+});
+
+el.btnFreeBrowserMem.addEventListener("click", async () => {
+  await unloadBrowserEngine().catch(() => {});
+  chrome.runtime.sendMessage({ type: "UNLOAD_BROWSER_MODEL" }, () => {
+    showToast("✓ Browser model unloaded from RAM.");
   });
 });
 
-el.btnFreeBrowserMem.addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "UNLOAD_BROWSER_MODEL" }, () => {
-    showToast("✓ Browser model unloaded from RAM/VRAM.");
+// ── Step 4: Inline Live Mic + Model Self-Test ──────────────────────────────
+const btnSelfTest = document.getElementById("btnSelfTest");
+const selfTestBox = document.getElementById("selfTestBox");
+let testStream = null;
+let testCtx = null;
+let testWorklet = null;
+let testChunks = [];
+let testRecording = false;
+
+if (btnSelfTest && selfTestBox) {
+  btnSelfTest.addEventListener("click", async () => {
+    if (!testRecording) {
+      try {
+        testChunks = [];
+        testStream = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        });
+        await refreshMicStatus();
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        testCtx = new Ctx();
+        await testCtx.audioWorklet.addModule(chrome.runtime.getURL("pcm_worklet.js"));
+        const src = testCtx.createMediaStreamSource(testStream);
+        testWorklet = new AudioWorkletNode(testCtx, "blaze-pcm-capture");
+        testWorklet.port.onmessage = (e) => {
+          if (testRecording && e.data instanceof Float32Array) {
+            testChunks.push(new Float32Array(e.data));
+          }
+        };
+        const mute = testCtx.createGain();
+        mute.gain.value = 0;
+        src.connect(testWorklet);
+        testWorklet.connect(mute);
+        mute.connect(testCtx.destination);
+        testRecording = true;
+        playTestChime();
+        btnSelfTest.textContent = "⏹ Stop & Transcribe";
+        btnSelfTest.className = "btn btn-primary";
+        selfTestBox.placeholder = "Listening… say 'testing testing', then click Stop & Transcribe";
+      } catch (err) {
+        showToast(`Mic error: ${err.name || err.message || err}`);
+      }
+      return;
+    }
+
+    // Stop & Transcribe directly in page
+    testRecording = false;
+    btnSelfTest.disabled = true;
+    btnSelfTest.textContent = "⏳ Transcribing…";
+    const inRate = (testCtx && testCtx.sampleRate) || 48000;
+    try {
+      if (testWorklet) testWorklet.disconnect();
+      if (testStream) for (const t of testStream.getTracks()) t.stop();
+      if (testCtx && testCtx.state !== "closed") await testCtx.close();
+    } catch (_) {}
+
+    try {
+      const total = testChunks.reduce((a, c) => a + c.length, 0);
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of testChunks) {
+        merged.set(c, off);
+        off += c.length;
+      }
+      const outLen = Math.max(1, Math.round(merged.length * (16000 / inRate)));
+      const pcm16k = new Float32Array(outLen);
+      const ratio = merged.length / outLen;
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * ratio;
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        pcm16k[i] = (merged[idx] || 0) * (1 - frac) + (merged[Math.min(idx + 1, merged.length - 1)] || 0) * frac;
+      }
+
+      const modelId = el.browserModelSelect.value;
+      const out = await transcribeFloat32(pcm16k, modelId, el.langSelect.value, renderDownloadProgress);
+      chrome.storage.local.set({ browserModel: modelId, browserModelReady: true });
+      setBadge("ok", "Ready · WASM-SIMD");
+      selfTestBox.value = out.text || "(No speech heard — try speaking louder)";
+      showToast(`✓ Transcribed in ${out.latencyMs} ms!`);
+    } catch (err) {
+      selfTestBox.value = `Error: ${err && err.message ? err.message : err}`;
+    } finally {
+      btnSelfTest.disabled = false;
+      btnSelfTest.textContent = "🎙 Speak Test";
+      btnSelfTest.className = "btn btn-secondary";
+    }
   });
-});
+}
 
 el.browserModelSelect.addEventListener("change", () => {
   chrome.storage.local.set({ browserModel: el.browserModelSelect.value, browserModelReady: false });

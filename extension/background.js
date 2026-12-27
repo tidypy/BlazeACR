@@ -146,16 +146,34 @@ async function sendToOffscreen(payload, retries = 3) {
   return { ok: false, error: lastErr ? String(lastErr.message || lastErr) : "Offscreen engine unavailable." };
 }
 
-async function closeOffscreenIfIdle() {
+let idleOffscreenTimer = null;
+
+function clearIdleOffscreenTimer() {
+  if (idleOffscreenTimer) {
+    clearTimeout(idleOffscreenTimer);
+    idleOffscreenTimer = null;
+  }
+}
+
+async function scheduleOffscreenIdleClose() {
+  clearIdleOffscreenTimer();
   const settings = await getSettings();
-  // Keep offscreen alive only if user explicitly pinned browser model in memory
-  if (settings.engineMode === "browser" && settings.vramPolicy === "pinned") return;
-  try {
-    const existing = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
-    if (existing && existing.length > 0) {
-      await chrome.offscreen.closeDocument();
-    }
-  } catch (_) {}
+  if (settings.vramPolicy === "pinned") return;
+  const delayMs =
+    settings.vramPolicy === "after_paste"
+      ? 1500
+      : settings.vramPolicy === "idle_15m"
+        ? 900000
+        : 300000;
+  idleOffscreenTimer = setTimeout(async () => {
+    if (isRecording) return;
+    try {
+      const existing = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+      if (existing && existing.length > 0) {
+        await chrome.offscreen.closeDocument();
+      }
+    } catch (_) {}
+  }, delayMs);
 }
 
 // ── In-Page Floating Pill & Text Insertion ─────────────────────────────────
@@ -210,8 +228,16 @@ async function deliverTextToActiveTab(text, latencyMs, isFinal, settings) {
 
 // ── Core Start / Stop Dictation Flow ───────────────────────────────────────
 async function startDictation(tab) {
+  clearIdleOffscreenTimer();
   const settings = await getSettings();
   activeTabId = (tab && tab.id) || null;
+  const tabUrl = String((tab && tab.url) || "");
+
+  // Guard restricted browser pages (chrome://, Chrome Web Store, etc.) where extensions cannot inject
+  if (/^(chrome|edge|brave|about|chrome-extension):\/\//i.test(tabUrl) || tabUrl.includes("chromewebstore.google.com")) {
+    chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
+    return;
+  }
 
   if (settings.engineMode === "desktop") {
     try {
@@ -219,7 +245,7 @@ async function startDictation(tab) {
       if (!ping || !ping.ok) throw new Error((ping && ping.error) || "Desktop host unavailable");
     } catch (_) {
       setToolbarState(false);
-      chrome.runtime.openOptionsPage();
+      chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
       return;
     }
     sendNative({ action: "warmup" }).catch(() => {});
@@ -241,12 +267,12 @@ async function startDictation(tab) {
   });
 
   if (!res || !res.ok) {
-    const msg = String((res && res.error) || "Microphone error");
+    const msg = String((res && res.error) || "Audio start failed");
     if (activeTabId) await sendToTabPill(activeTabId, { type: "PILL_ERROR", message: msg });
     setToolbarState(false);
     if (/permission|notallowed|dismissed|denied/i.test(msg)) {
       await chrome.storage.local.set({ micGranted: false });
-      chrome.runtime.openOptionsPage();
+      chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
     }
     return;
   }
@@ -264,15 +290,16 @@ async function stopDictation() {
   }
 
   try {
+    // Wait for offscreen to flush & transcribe final phrase BEFORE hiding pill or scheduling idle close!
     await sendToOffscreen({ type: "OFFSCREEN_STOP" }, 2);
   } catch (_) {}
 
   setTimeout(() => {
     if (!isRecording) {
       if (activeTabId) sendToTabPill(activeTabId, { type: "PILL_HIDE" });
-      closeOffscreenIfIdle();
+      scheduleOffscreenIdleClose();
     }
-  }, 1200);
+  }, 900);
 }
 
 // ── Desktop Turbo Chunk Forwarding ─────────────────────────────────────────
@@ -392,8 +419,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener((details) => {
   setToolbarState(false);
   if (details.reason === "install") {
-    // Auto-open Options page on first install for 1-click Mic + Browser Model download!
-    chrome.runtime.openOptionsPage();
+    // Open standalone full-tab Options page (never embedded inside chrome://extensions)
+    chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
   }
 });
 

@@ -67,6 +67,20 @@
           <div id="dlProgressFill" class="progress-fill"></div>
         </div>
         <div id="dlProgressText" class="muted small"></div>
+
+        <!-- Step 4: Instant Self-Test Right on the Setup Page -->
+        <div class="field" style="margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border-subtle);">
+          <label for="selfTestBox" class="label">4. Quick Self-Test (Verify Mic &amp; Offline Model Right Here)</label>
+          <div class="field-row">
+            <input
+              id="selfTestBox"
+              type="text"
+              class="select grow"
+              placeholder="Click '🎙 Speak Test', say 'testing testing', then click Stop…"
+            />
+            <button id="btnSelfTest" type="button" class="btn btn-secondary">🎙 Speak Test</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -233,6 +247,6 @@
     <div id="toast" class="toast muted small"></div>
   </main>
 
-  <script src="options.js"></script>
+  <script type="module" src="options.js"></script>
 </body>
 </html>
