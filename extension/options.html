@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blaze ASR — Voice Typing Setup &amp; Options</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Blaze ASR" class="logo" />
+        <div>
+          <h1>Blaze ASR — Local Voice Typing</h1>
+          <p class="muted">Zero-install offline voice typing inside Chrome · Zero cloud · Free &amp; Open Source</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnThemeToggle" class="btn btn-secondary btn-sm" title="Switch Light / Dark theme">🌙 Dark</button>
+        <div id="statusBadge" class="badge badge-muted">
+          <span class="dot"></span>
+          <span id="statusBadgeText">Ready</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- EASY MODE: 1-Click Mic + Tiny In-Browser Model (No NVIDIA / No Desktop App Needed) -->
+    <section class="card setup-card">
+      <div class="section-head">
+        <h2>Easy Setup — Works Right in Chrome</h2>
+        <span class="muted small">Do this once after installing — no GPU setup, no GitHub download, works offline forever</span>
+      </div>
+
+      <div class="setup-grid">
+        <div class="setup-item">
+          <div>
+            <div class="item-title">1. Microphone Access</div>
+            <div id="micStatus" class="muted small">Click once to grant microphone permission</div>
+          </div>
+          <button id="btnEnableMic" class="btn btn-primary">🎙 1-Click Enable Mic</button>
+        </div>
+
+        <div class="setup-item">
+          <div>
+            <div class="item-title">2. All-Tabs One-Click Paste</div>
+            <div id="tabsStatus" class="muted small">Optional (recommended)</div>
+          </div>
+          <button id="btnEnableTabs" class="btn btn-secondary">🌐 Enable All Tabs</button>
+        </div>
+      </div>
+
+      <div id="browserPanel" class="subpanel">
+        <div class="field">
+          <label for="browserModelSelect" class="label">3. Download Tiny Offline Speech Model (Cached in Chrome)</label>
+          <select id="browserModelSelect" class="select">
+            <option value="onnx-community/whisper-tiny.en">⚡ Whisper Tiny (English — ~39 MB, Fastest)</option>
+            <option value="onnx-community/whisper-tiny">🌐 Whisper Tiny (99 Languages — ~39 MB)</option>
+            <option value="onnx-community/whisper-base.en">🎯 Whisper Base (English — ~73 MB, Higher Accuracy)</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <button id="btnDownloadBrowserModel" class="btn btn-primary">⬇ Download &amp; Cache Model</button>
+          <button id="btnFreeBrowserMem" class="btn btn-secondary">🧹 Free Memory</button>
+        </div>
+        <div id="dlProgressWrap" class="progress-wrap hidden">
+          <div id="dlProgressFill" class="progress-fill"></div>
+        </div>
+        <div id="dlProgressText" class="muted small"></div>
+      </div>
+    </section>
+
+    <!-- Dictation Behavior -->
+    <section class="card">
+      <h2>Dictation Behavior</h2>
+
+      <div class="radio-group">
+        <label class="radio-card">
+          <input type="radio" name="flushMode" value="live_vad" />
+          <div>
+            <div class="item-title">Option A — Live Phrase Fill <span class="tag">Recommended</span></div>
+            <div class="muted small">Fills text into the focused box every time you pause briefly (with customizable silence cadence).</div>
+          </div>
+        </label>
+
+        <label class="radio-card">
+          <input type="radio" name="flushMode" value="on_stop" />
+          <div>
+            <div class="item-title">Option B — Flush on Stop</div>
+            <div class="muted small">Records continuously without cutting off mid-thought, then pastes the whole sentence when you click Stop.</div>
+          </div>
+        </label>
+      </div>
+
+      <div id="cadenceRow" class="field">
+        <div class="label-row">
+          <label for="silenceSlider" class="label">Silence Timeout Cadence</label>
+          <span id="silenceValue" class="value-pill">1.2 s</span>
+        </div>
+        <input type="range" id="silenceSlider" min="400" max="3000" step="100" value="1200" />
+        <div class="range-hints muted small">
+          <span>Fast (0.4 s)</span>
+          <span>Balanced (1.2 s)</span>
+          <span>Patient (3.0 s)</span>
+        </div>
+      </div>
+
+      <div class="toggle-grid">
+        <label class="toggle-row">
+          <input type="checkbox" id="chkChime" />
+          <span>Audible start/stop chime (<em>bling!</em>)</span>
+          <button id="btnTestChime" type="button" class="btn btn-secondary btn-xs">Test</button>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="chkAutoSpace" />
+          <span>Add trailing space between phrases</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="chkAutoEnter" />
+          <span>Press Enter after stopping (auto-send chat)</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Glittering Promo Card for Free FOSS Desktop App -->
+    <section class="card promo-card">
+      <div class="promo-row">
+        <div>
+          <div class="promo-title">✨ Want Blistering Local Speed?</div>
+          <p class="muted small">
+            Upgrade anytime to the free, open-source <strong>Blaze ASR Desktop App</strong> for
+            <strong>Parakeet Redux (~207 MB)</strong>, <strong>Parakeet 0.6B/1.1B CUDA</strong>,
+            batch video transcription, and OS-wide dictation inside VS Code, Kilo Code &amp; terminals.
+          </p>
+        </div>
+        <a href="https://github.com/tidypy/BlazeACR" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
+          Get Desktop App →
+        </a>
+      </div>
+    </section>
+
+    <!-- Collapsible Power Options (Desktop Turbo, VRAM Policy, Language) -->
+    <details class="card instructions">
+      <summary>⚙️ Power Options (Desktop Turbo, Idle Memory &amp; Language)</summary>
+      <div class="instructions-body power-body">
+        <div class="radio-group">
+          <label class="radio-card">
+            <input type="radio" name="engineMode" value="browser" />
+            <div>
+              <div class="item-title">🌐 Standalone In-Browser (Default)</div>
+              <div class="muted small">Runs locally inside Chrome with zero desktop install.</div>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="engineMode" value="desktop" />
+            <div>
+              <div class="item-title">⚡ Desktop Turbo (Blaze ASR Native Host)</div>
+              <div class="muted small">Routes audio over local stdio to Blaze ASR Desktop for CUDA GPU inference.</div>
+            </div>
+          </label>
+        </div>
+
+        <div id="desktopPanel" class="subpanel hidden">
+          <div class="setup-item">
+            <div>
+              <div class="item-title">Blaze ASR Desktop Host</div>
+              <div id="nativeStatus" class="muted small">Not connected yet</div>
+            </div>
+            <div class="btn-group">
+              <button id="btnReconnect" class="btn btn-secondary btn-sm">↻ Reconnect</button>
+              <button id="btnCopyId" class="btn btn-secondary btn-sm">Copy ID</button>
+            </div>
+          </div>
+          <div id="setupNote" class="setup-note hidden">
+            In Blaze ASR Desktop, open <strong>⚙ → 🌐 Connect Chrome Extension…</strong> (or run
+            <code>app.py --register-chrome <span id="extIdInline"></span></code>), then click <strong>↻ Reconnect</strong>.
+          </div>
+          <div class="field">
+            <label for="desktopModelSelect" class="label">Desktop Local Voice Model</label>
+            <select id="desktopModelSelect" class="select"></select>
+          </div>
+          <button id="btnFreeDesktopVram" class="btn btn-secondary btn-sm">🧹 Free Desktop VRAM</button>
+        </div>
+
+        <div class="field-row">
+          <div class="field grow">
+            <label for="vramSelect" class="label">Idle Memory / VRAM Policy</label>
+            <select id="vramSelect" class="select">
+              <option value="idle_5m">Auto-Clear Idle (5 min — Default)</option>
+              <option value="idle_15m">Auto-Clear Idle (15 min)</option>
+              <option value="after_paste">Clear Immediately After Stop (0 MB Idle)</option>
+              <option value="pinned">Keep Pinned in Memory / VRAM</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label for="langSelect" class="label">Language</label>
+            <select id="langSelect" class="select">
+              <option value="auto">Auto-Detect</option>
+              <option value="en">English (en)</option>
+              <option value="es">Spanish (es)</option>
+              <option value="fr">French (fr)</option>
+              <option value="de">German (de)</option>
+              <option value="it">Italian (it)</option>
+              <option value="pt">Portuguese (pt)</option>
+              <option value="nl">Dutch (nl)</option>
+              <option value="ru">Russian (ru)</option>
+              <option value="zh">Chinese (zh)</option>
+              <option value="ja">Japanese (ja)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Collapsible Instructions -->
+    <details class="card instructions">
+      <summary>📖 Instructions &amp; Troubleshooting</summary>
+      <div class="instructions-body">
+        <ol>
+          <li><strong>Easy setup:</strong> Click <strong>🎙 1-Click Enable Mic</strong> and <strong>⬇ Download &amp; Cache Model</strong> (~39 MB, stored inside Chrome forever).</li>
+          <li><strong>Pin the icon:</strong> Click Chrome's puzzle icon → pin <strong>Blaze ASR</strong>.</li>
+          <li><strong>Daily use:</strong> Click inside any text box → click the <strong>grey Blaze icon</strong> (or press <code>Alt+Shift+V</code>) → listen for the <strong>bling!</strong> chime → start speaking.</li>
+          <li><strong>Stop:</strong> Click the colored <strong>REC</strong> toolbar icon or the floating pill in the bottom-right corner of the page.</li>
+          <li><strong>Google Docs / canvas editors:</strong> If a page blocks direct DOM insertion, Blaze copies clean plain text to your clipboard so you can press <code>Ctrl+V</code>.</li>
+        </ol>
+        <p class="muted small">
+          100% open source · Zero telemetry · Zero audio leaves your device.
+          <a href="https://github.com/tidypy/BlazeACR/issues" target="_blank" rel="noopener">github.com/tidypy/BlazeACR/issues</a>
+        </p>
+      </div>
+    </details>
+
+    <div id="toast" class="toast muted small"></div>
+  </main>
+
+  <script src="options.js"></script>
+</body>
+</html>

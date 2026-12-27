@@ -192,6 +192,8 @@ def _short_label(engine: str, raw_name: str) -> str:
     if base.lower().endswith(".gguf"):
         base = base[:-5]
     low = base.lower()
+    if "parakeet-redux" in low:
+        return "⚡ Parakeet Redux"
     if "parakeet-tdt-0.6b-v2" in low:
         return f"{icon} Parakeet 0.6B v2"
     if "parakeet-tdt-0.6b-v3" in low:

@@ -166,6 +166,12 @@ MEDIA_EXTENSIONS: set[str] = {
 # Curated LTS Starter Models for one-click download: (repo_id, short_name, description, optional_single_filename)
 DOWNLOADABLE_MODELS_GGUF: list[tuple[str, str, str, str | None]] = [
     (
+        "cstr/parakeet-redux-GGUF",
+        "⚡ Parakeet Redux (1.58-bit Q2)",
+        "207 MB · Ultra-Light 1.58-bit Ternary (~178 MB weights) · 25 Languages · Fast Dictation (NVIDIA GPU)",
+        "parakeet-redux-q2_0.gguf",
+    ),
+    (
         "cstr/parakeet-tdt-0.6b-v2-GGUF",
         "🔥 Parakeet TDT 0.6B v2 (Q8)",
         "634 MB · ~36 sec / 1-hr clip · ~94.0% Acc · Best English (NVIDIA GPU)",

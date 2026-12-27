@@ -1227,6 +1227,8 @@ def _short_model_badge(engine: str, raw_name: str) -> str:
     if base.lower().endswith(".gguf"):
         base = base[:-5]
     lower = base.lower()
+    if "parakeet-redux" in lower:
+        return f"⚡ Parakeet Redux"
     if "parakeet-tdt-0.6b-v2" in lower:
         return f"{icon} Parakeet 0.6B v2"
     if "parakeet-tdt-0.6b-v3" in lower:
