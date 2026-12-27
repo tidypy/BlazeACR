@@ -23,6 +23,13 @@ chrome_native_host.bat
 chrome_native_host.sh
 extension/com.blazeasr.native.json
 
+# Local Agent & Planning State Files
+AGENTS.md
+ISSUES.md
+STATE.md
+TODO.md
+DESIGN.md
+
 # Python bytecode
 __pycache__/
 *.pyc
