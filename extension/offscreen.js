@@ -58,6 +58,24 @@ function playChime(kind) {
     osc.connect(gain);
     gain.connect(ctx.destination);
 
+    if (kind === "zoop") {
+      // Longer (~550 ms) smooth ascending "zoop" chime while Parakeet Redux warms up from cold state
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(760, now + 0.34);
+      osc.frequency.exponentialRampToValueAtTime(1040, now + 0.52);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.15, now + 0.04);
+      gain.gain.setValueAtTime(0.14, now + 0.36);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+      osc.start(now);
+      osc.stop(now + 0.58);
+      setTimeout(() => {
+        if (ctx.state !== "closed") ctx.close().catch(() => {});
+      }, 720);
+      return;
+    }
+
     if (kind === "start") {
       osc.type = "sine";
       osc.frequency.setValueAtTime(660, now);
@@ -248,15 +266,20 @@ async function startCapture(settings) {
   silenceAccumMs = 0;
   hasSpeechInPhrase = false;
 
-  // Parallel Wake-While-Speaking for Standalone In-Browser model
+  // Check if Parakeet Redux is cold before kicking off parallel warmup
+  let useZoopWarmupChime = false;
   if (activeSettings.engineMode === "browser") {
-    getBrowserAsr()
-      .then((mod) =>
-        mod.loadBrowserModel(activeSettings.browserModel, (prog) => {
-          chrome.runtime.sendMessage({ type: "OFFSCREEN_MODEL_PROGRESS", info: prog }).catch(() => {});
-        })
-      )
-      .catch(() => {});
+    try {
+      const mod = await getBrowserAsr();
+      const st = mod.getBrowserEngineState();
+      const targetId = activeSettings.browserModel || "";
+      if (targetId.toLowerCase().includes("parakeet") && (!st.loaded || st.modelId !== targetId)) {
+        useZoopWarmupChime = true;
+      }
+      mod.loadBrowserModel(targetId, (prog) => {
+        chrome.runtime.sendMessage({ type: "OFFSCREEN_MODEL_PROGRESS", info: prog }).catch(() => {});
+      }).catch(() => {});
+    } catch (_) {}
   }
 
   stream = await navigator.mediaDevices.getUserMedia({
@@ -340,10 +363,11 @@ async function startCapture(settings) {
   workletNode.connect(silent);
   silent.connect(audioCtx.destination);
 
-  // Start capturing BEFORE playing the single wake chime so no opening syllable is clipped
+  // Start capturing BEFORE playing the single wake chime so no opening syllable is clipped.
+  // Cold Parakeet Redux plays a slightly longer "zoop" chime (~550 ms) to mask warmup preload;
+  // once loaded (or on Whisper Tiny), plays the crisp "bling!" chime once until icon goes grey.
   recording = true;
-  // Chime fires ONCE when waking from grey (inactive) -> active; stays silent until icon goes grey
-  playChime("start");
+  playChime(useZoopWarmupChime ? "zoop" : "start");
   return { ok: true };
 }
 

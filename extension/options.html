@@ -227,17 +227,52 @@
       </div>
     </details>
 
-    <!-- Collapsible Instructions -->
+    <!-- Collapsible Instructions & Benchmarks FAQ -->
     <details class="card instructions">
-      <summary>📖 Instructions &amp; Troubleshooting</summary>
+      <summary>📖 Instructions, Benchmarks &amp; FAQ</summary>
       <div class="instructions-body">
         <ol>
-          <li><strong>Easy setup:</strong> Click <strong>🎙 1-Click Enable Mic</strong> and <strong>⬇ Download &amp; Cache Model</strong> (~39 MB, stored inside Chrome forever).</li>
+          <li><strong>Easy setup:</strong> Click <strong>🎙 1-Click Enable Mic</strong> and <strong>⬇ Download &amp; Cache Model</strong> (stored inside Chrome forever — 100% offline).</li>
           <li><strong>Pin the icon:</strong> Click Chrome's puzzle icon → pin <strong>Blaze ASR</strong>.</li>
-          <li><strong>Daily use:</strong> Click inside any text box → click the <strong>grey Blaze icon</strong> (or press <code>Alt+Shift+V</code>) → listen for the <strong>bling!</strong> chime → start speaking.</li>
+          <li><strong>Daily use:</strong> Click inside any text box → click the <strong>grey Blaze icon</strong> (or press <code>Alt+Shift+V</code>) → listen for the chime → start speaking.</li>
           <li><strong>Stop:</strong> Click the colored <strong>REC</strong> toolbar icon or the floating pill in the bottom-right corner of the page.</li>
           <li><strong>Google Docs / canvas editors:</strong> If a page blocks direct DOM insertion, Blaze copies clean plain text to your clipboard so you can press <code>Ctrl+V</code>.</li>
         </ol>
+
+        <div class="faq-bench">
+          <div class="item-title" style="margin-bottom: 6px;">Which In-Browser Model Should I Pick? (Single-Thread CPU Benchmark)</div>
+          <table class="bench-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Size</th>
+                <th>Cold Load</th>
+                <th>3s Phrase</th>
+                <th>Best For</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>⚡ Whisper Tiny</strong></td>
+                <td>~39 MB</td>
+                <td>~203 ms</td>
+                <td>~266 ms</td>
+                <td>Instant setup &amp; fastest response</td>
+              </tr>
+              <tr>
+                <td><strong>🎯 Parakeet Redux</strong></td>
+                <td>~198 MB</td>
+                <td>~1,062 ms</td>
+                <td>~375 ms</td>
+                <td>25 languages, punctuation &amp; jargon accuracy</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="muted small" style="margin-top: 6px;">
+            <em>Tip:</em> On cold start, Parakeet Redux plays a slightly longer <strong>"zoop"</strong> chime while it preloads in parallel (~1s) — once loaded, subsequent phrases run warm at ~375 ms.
+          </p>
+        </div>
+
         <p class="muted small">
           100% open source · Zero telemetry · Zero audio leaves your device.
           <a href="https://github.com/tidypy/BlazeACR/issues" target="_blank" rel="noopener">github.com/tidypy/BlazeACR/issues</a>

@@ -51,9 +51,15 @@ By eliminating the multi-gigabyte PyTorch runtime, streaming audio in **64 KB na
 - **Local OS-Wide Voice-to-Text (`🎙 Voice-to-Text` Floating Sidecar & Standalone Launcher)**
   - **Record / Pause → Hover Preview → Paste Anywhere (Zero Focus Theft):** Click **`🔴 Record`** on the sleek single-row floating sidecar (built with Win32 `WS_EX_NOACTIVATE` so clicking buttons never removes the flashing text cursor from Chrome, Kilo Code, VS Code, Jarvis, or terminals) and click **`⏸ Pause`** to hold your sentence (click **`🔴 Record`** again anytime to append more thoughts). Hovering anywhere over the sidecar immediately pops up the held sentence, and clicking **`📋 Paste`** injects clean plain UTF-8 text wherever your cursor is flashing (preserving & restoring your prior clipboard).
   - **Independent Lightweight Model Switcher & Configurable VRAM Auto-Clear:** Switch models on the fly from the floating bar chip (`🔥 Parakeet 0.6B ▾`) or System Tray without disturbing your bulk transcriber model. Defaults to **Auto-Clear Idle VRAM** (with parallel **wake-while-speaking** warmup on `🔴 Record`), configurable under **`⚙ → 🧠 VRAM Behavior`** (*Auto-Clear 5 min*, *Auto-Clear 15 min*, *Clear Immediately After Paste*, or *Keep Pinned in VRAM*).
-- **Chrome / Edge / Brave Manifest V3 Companion Extension (`extension/` + `--native-host`)**
-  - **Zero Servers, Zero Ports, Silent On-Demand Launch:** Uses Chrome Native Messaging (`com.blazeasr.native`) so clicking the Blaze toolbar icon in Chrome silently wakes a headless GPU/CPU backend over stdio—no visible window, no open localhost port, and `0 MB` idle VRAM when closed.
-  - **1-Click Setup & Store Ready:** Connect via **`⚙ → 🌐 Connect Chrome Extension…`** (or `app.py --register-chrome <EXT_ID>`). See [docs/CHROME_EXTENSION_STORE.md](docs/CHROME_EXTENSION_STORE.md) for local Load Unpacked & Chrome Web Store packaging instructions.
+- **Chrome / Edge / Brave Manifest V3 Extension (`extension/` + `--native-host`, [Chrome Web Store](https://chromewebstore.google.com/detail/acdiifpoammlohhabhhdlembbppagbfa))**
+  - **Zero-Install Standalone In-Browser Mode (Default):** Runs **100% offline inside Chrome** via locally bundled WebAssembly/WASM SIMD (`Transformers.js` + MIT `parakeet.js` + `onnxruntime-web`)—just like Lichess Stockfish. No GitHub download or desktop app required; works on Windows, macOS, Linux, and Chromebooks.
+    - **In-Browser CPU Benchmark (Single-Thread CPU, `Sample Audio/test_audio.wav`):**
+      | Model | Size | Cold Load | 3s Phrase | 6s Phrase | Best For |
+      | :--- | :---: | :---: | :---: | :---: | :--- |
+      | **⚡ Whisper Tiny (`q8`)** | **`~39 MB`** | **`~203 ms`** | **`~266 ms`** | **`~281 ms`** | Instant setup & snappiest response |
+      | **🎯 Parakeet Redux 1.58-bit (`w2a8`)** | **`~198 MB`** | **`~1,062 ms`** | **`~375 ms`** | **`~656 ms`** | 25 languages, punctuation & technical jargon accuracy (`~8.9x` real-time on 1 CPU thread) |
+  - **Optional Desktop Turbo (`--native-host`):** Power users can flip to **Desktop Turbo** inside Options to route audio over Chrome Native Messaging (`com.blazeasr.native`, zero open ports) to Blaze ASR Desktop's NVIDIA CUDA engine.
+  - **1-Click Setup & Store Ready:** See [docs/CHROME_EXTENSION_STORE.md](docs/CHROME_EXTENSION_STORE.md) for local Load Unpacked & Chrome Web Store packaging instructions.
 - **Validated Bring Your Own Model (`BYOM...`)**
   - Point Blaze ASR to external CTranslate2 model directories or `.gguf` ASR weights anywhere on disk without duplicating multi-gigabyte files. Incompatible formats (e.g., raw PyTorch `.safetensors` or text-only LLMs) are caught upfront with actionable guidance.
 - **Enterprise Dark & Light Mode Toggle (`☀️ Light` / `🌙 Dark`)**

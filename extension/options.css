@@ -554,6 +554,36 @@ input[type="range"] {
   color: var(--accent);
 }
 
+.faq-bench {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--subpanel);
+  border: 1px solid var(--border-subtle);
+}
+
+.bench-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.2px;
+}
+
+.bench-table th,
+.bench-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.bench-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.bench-table tr:last-child td {
+  border-bottom: none;
+}
+
 .toast {
   min-height: 18px;
   text-align: center;
