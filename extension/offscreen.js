@@ -34,6 +34,8 @@ let activeSettings = {
 };
 
 let phraseChunks = [];
+let preRollChunks = [];
+let preRollSamples = 0;
 let hasSpeechInPhrase = false;
 let silenceAccumMs = 0;
 let phraseSamples = 0;
@@ -42,6 +44,7 @@ let idleUnloadTimer = null;
 
 const SPEECH_RMS_THRESHOLD = 0.018;
 const MAX_PHRASE_SECONDS = 25;
+const PRE_ROLL_MS = 250; // Keep ~250 ms leading audio so first syllable is never clipped
 
 // ── Synthesized Audible Chimes (Zero External Audio Files) ─────────────────
 function playChime(kind) {
@@ -177,6 +180,8 @@ async function flushPhrase(isFinal) {
 
   const batch = phraseChunks;
   phraseChunks = [];
+  preRollChunks = [];
+  preRollSamples = 0;
   phraseSamples = 0;
   silenceAccumMs = 0;
   hasSpeechInPhrase = false;
@@ -237,6 +242,8 @@ async function startCapture(settings) {
   }
   activeSettings = { ...activeSettings, ...(settings || {}) };
   phraseChunks = [];
+  preRollChunks = [];
+  preRollSamples = 0;
   phraseSamples = 0;
   silenceAccumMs = 0;
   hasSpeechInPhrase = false;
@@ -281,6 +288,13 @@ async function startCapture(settings) {
     const frameMs = (frame.length / srcRate) * 1000;
 
     if (rms >= SPEECH_RMS_THRESHOLD) {
+      if (!hasSpeechInPhrase && preRollChunks.length > 0 && activeSettings.flushMode !== "on_stop") {
+        // Prepend ~250 ms pre-roll so the very first word/syllable is captured cleanly
+        phraseChunks.push(...preRollChunks);
+        phraseSamples += preRollSamples;
+        preRollChunks = [];
+        preRollSamples = 0;
+      }
       hasSpeechInPhrase = true;
       silenceAccumMs = 0;
     } else if (hasSpeechInPhrase) {
@@ -290,6 +304,15 @@ async function startCapture(settings) {
     if (hasSpeechInPhrase || activeSettings.flushMode === "on_stop") {
       phraseChunks.push(frame);
       phraseSamples += frame.length;
+    } else {
+      // Maintain rolling ~250 ms pre-roll ring buffer while waiting for speech onset
+      preRollChunks.push(frame);
+      preRollSamples += frame.length;
+      const maxPreRollSamples = Math.round((srcRate * PRE_ROLL_MS) / 1000);
+      while (preRollSamples > maxPreRollSamples && preRollChunks.length > 1) {
+        const dropped = preRollChunks.shift();
+        preRollSamples -= dropped.length;
+      }
     }
 
     const now = performance.now();
@@ -317,7 +340,9 @@ async function startCapture(settings) {
   workletNode.connect(silent);
   silent.connect(audioCtx.destination);
 
+  // Start capturing BEFORE playing the single wake chime so no opening syllable is clipped
   recording = true;
+  // Chime fires ONCE when waking from grey (inactive) -> active; stays silent until icon goes grey
   playChime("start");
   return { ok: true };
 }
