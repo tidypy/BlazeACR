@@ -6,10 +6,15 @@
   window.__blazeAsrPillLoaded = true;
 
   let pillEl = null;
+  let pillInnerEl = null;
   let dotEl = null;
   let textEl = null;
+  let meterWrapEl = null;
   let meterEl = null;
+  let stopHintEl = null;
+  let actionsEl = null;
   let hideTimer = null;
+  let offlineMode = false;
 
   function ensurePill() {
     if (pillEl && document.documentElement.contains(pillEl)) return pillEl;
@@ -46,6 +51,10 @@
         .pill.error {
           border-color: #f85149;
         }
+        .pill.warn {
+          border-color: #d29922;
+          cursor: default;
+        }
         .dot {
           width: 9px;
           height: 9px;
@@ -61,6 +70,37 @@
         }
         .dot.ok {
           background: #00d4aa;
+        }
+        .actions {
+          display: none;
+          align-items: center;
+          gap: 6px;
+        }
+        .actions.show {
+          display: inline-flex;
+        }
+        .pill-btn {
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          background: #21262d;
+          color: #e6edf3;
+          border-radius: 999px;
+          padding: 4px 9px;
+          font-size: 11px;
+          font-weight: 600;
+          line-height: 1;
+          cursor: pointer;
+          pointer-events: auto;
+        }
+        .pill-btn:hover {
+          background: #30363d;
+        }
+        .pill-btn.primary {
+          background: #2563eb;
+          border-color: #3b82f6;
+          color: #ffffff;
+        }
+        .pill-btn.primary:hover {
+          background: #1d4ed8;
         }
         .meter {
           width: 28px;
@@ -103,29 +143,58 @@
         <span class="label">Listening…</span>
         <span class="meter"><span class="meter-fill"></span></span>
         <span class="stop-hint">Stop</span>
+        <span class="actions">
+          <button class="pill-btn primary btn-browser" type="button" title="Switch to Chrome's built-in offline model and start dictating">Use In-Browser</button>
+          <button class="pill-btn btn-retry" type="button" title="Retry connecting to Blaze Desktop model">Retry</button>
+        </span>
         <button class="gear-btn" type="button" title="Open Blaze ASR Options">⚙</button>
       </div>
     `;
 
     const pill = shadow.querySelector(".pill");
     const gearBtn = shadow.querySelector(".gear-btn");
-    // Prevent stealing focus from the active text input when clicking Stop or Options!
+    const btnBrowser = shadow.querySelector(".btn-browser");
+    const btnRetry = shadow.querySelector(".btn-retry");
+    // Prevent stealing focus from the active text input when clicking Stop, Actions, or Options!
     pill.addEventListener("mousedown", (e) => e.preventDefault());
     gearBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    btnBrowser.addEventListener("mousedown", (e) => e.preventDefault());
+    btnRetry.addEventListener("mousedown", (e) => e.preventDefault());
     gearBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       chrome.runtime.sendMessage({ type: "PILL_OPEN_OPTIONS" }).catch(() => {});
     });
+    btnBrowser.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      offlineMode = false;
+      chrome.runtime.sendMessage({ type: "PILL_SWITCH_TO_BROWSER" }).catch(() => {});
+    });
+    btnRetry.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      offlineMode = false;
+      chrome.runtime.sendMessage({ type: "PILL_RETRY_DESKTOP" }).catch(() => {});
+    });
     pill.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (offlineMode) {
+        if (pillEl) pillEl.style.display = "none";
+        offlineMode = false;
+        return;
+      }
       chrome.runtime.sendMessage({ type: "PILL_STOP_CLICKED" }).catch(() => {});
     });
 
+    pillInnerEl = pill;
     dotEl = shadow.querySelector(".dot");
     textEl = shadow.querySelector(".label");
+    meterWrapEl = shadow.querySelector(".meter");
     meterEl = shadow.querySelector(".meter-fill");
+    stopHintEl = shadow.querySelector(".stop-hint");
+    actionsEl = shadow.querySelector(".actions");
     pillEl = host;
 
     document.documentElement.appendChild(host);
@@ -139,11 +208,19 @@
     }
     const host = ensurePill();
     host.style.display = "block";
-    const pill = host.shadowRoot ? null : null; // closed shadow handled via refs
+    offlineMode = state === "desktop_offline";
+    pillInnerEl.className = "pill";
+    if (state === "error") pillInnerEl.classList.add("error");
+    else if (offlineMode) pillInnerEl.classList.add("warn");
+
+    if (meterWrapEl) meterWrapEl.style.display = offlineMode ? "none" : "";
+    if (stopHintEl) stopHintEl.style.display = offlineMode ? "none" : "";
+    if (actionsEl) actionsEl.classList.toggle("show", offlineMode);
+
     dotEl.className = "dot";
     if (state === "recording") {
       dotEl.classList.add("pulse");
-    } else if (state === "transcribing" || state === "flushing") {
+    } else if (state === "transcribing" || state === "flushing" || offlineMode) {
       dotEl.classList.add("busy");
     } else if (state === "ok") {
       dotEl.classList.add("ok");
@@ -152,6 +229,7 @@
     if (autoHideMs > 0) {
       hideTimer = setTimeout(() => {
         if (pillEl) pillEl.style.display = "none";
+        offlineMode = false;
       }, autoHideMs);
     }
   }
@@ -280,6 +358,12 @@
         showState("ok", "Copied (Ctrl+V)");
       }
       sendResponse(res);
+      return false;
+    }
+
+    if (msg.type === "PILL_DESKTOP_OFFLINE") {
+      showState("desktop_offline", msg.message || "Desktop offline", 12000);
+      sendResponse({ ok: true });
       return false;
     }
 

@@ -18,6 +18,7 @@ import configparser
 import ctypes
 from ctypes import wintypes
 import gc
+import hashlib
 import io
 import json
 import logging
@@ -44,6 +45,102 @@ IS_MACOS = platform.system() == "Darwin"
 
 NATIVE_HOST_NAME = "com.blazeasr.native"
 OFFICIAL_CHROME_EXT_ID = "acdiifpoammlohhabhhdlembbppagbfa"
+CHROME_WEB_STORE_URL = f"https://chromewebstore.google.com/detail/blaze-asr/{OFFICIAL_CHROME_EXT_ID}"
+
+
+def compute_unpacked_extension_id(ext_dir: Path) -> str:
+    """Compute Chromium's deterministic 32-char extension ID (a-p) for an unpacked folder path."""
+    resolved = str(ext_dir.resolve())
+    if IS_WINDOWS and len(resolved) >= 2 and resolved[1] == ":":
+        resolved = resolved[0].upper() + resolved[1:]
+        raw_bytes = resolved.encode("utf-16le")
+    else:
+        raw_bytes = resolved.encode("utf-8")
+    digest_hex = hashlib.sha256(raw_bytes).hexdigest()[:32]
+    return digest_hex.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+
+
+def detect_installed_chrome_extension_details(
+    ext_id: str = OFFICIAL_CHROME_EXT_ID,
+) -> tuple[list[str], list[str]]:
+    """Read-only check for installed Store or dev-loaded Blaze ASR extensions across Chromium browsers.
+
+    Returns (browser_labels, discovered_extension_ids).
+    """
+    found_browsers: list[str] = []
+    discovered_ids: list[str] = []
+    targets: list[tuple[str, Path]] = []
+    if IS_WINDOWS:
+        local_app = Path(os.environ.get("LOCALAPPDATA", ""))
+        if str(local_app):
+            targets = [
+                ("Google Chrome", local_app / "Google" / "Chrome" / "User Data"),
+                ("Microsoft Edge", local_app / "Microsoft" / "Edge" / "User Data"),
+                ("Brave Browser", local_app / "BraveSoftware" / "Brave-Browser" / "User Data"),
+            ]
+    elif IS_MACOS:
+        home = Path.home()
+        targets = [
+            ("Google Chrome", home / "Library" / "Application Support" / "Google" / "Chrome"),
+            ("Microsoft Edge", home / "Library" / "Application Support" / "Microsoft Edge"),
+            ("Brave Browser", home / "Library" / "Application Support" / "BraveSoftware" / "Brave-Browser"),
+        ]
+    else:
+        home = Path.home()
+        targets = [
+            ("Google Chrome", home / ".config" / "google-chrome"),
+            ("Chromium", home / ".config" / "chromium"),
+            ("Brave Browser", home / ".config" / "BraveSoftware" / "Brave-Browser"),
+        ]
+
+    for label, user_data in targets:
+        try:
+            if not user_data.is_dir():
+                continue
+            profile_dirs = [user_data / "Default"]
+            for p in user_data.iterdir():
+                if p.is_dir() and p.name.startswith("Profile "):
+                    profile_dirs.append(p)
+            browser_hit = False
+            for prof in profile_dirs:
+                ext_dir = prof / "Extensions" / ext_id
+                if ext_dir.is_dir() and any(ext_dir.iterdir()):
+                    browser_hit = True
+                    if ext_id not in discovered_ids:
+                        discovered_ids.append(ext_id)
+                # Also detect dev-loaded unpacked Blaze ASR extension in Preferences / Secure Preferences
+                for pref_name in ("Preferences", "Secure Preferences"):
+                    pref_file = prof / pref_name
+                    if not pref_file.is_file():
+                        continue
+                    try:
+                        data = json.loads(pref_file.read_text(encoding="utf-8", errors="ignore"))
+                        settings = data.get("extensions", {}).get("settings", {})
+                        if not isinstance(settings, dict):
+                            continue
+                        for eid, meta in settings.items():
+                            if not isinstance(meta, dict) or not _EXT_ID_RE.match(str(eid)):
+                                continue
+                            manifest = meta.get("manifest") or {}
+                            short_name = str(manifest.get("short_name", "")).strip().lower()
+                            name = str(manifest.get("name", "")).strip().lower()
+                            if eid == ext_id or short_name == "blaze asr" or name.startswith("blaze asr"):
+                                browser_hit = True
+                                if eid not in discovered_ids:
+                                    discovered_ids.append(eid)
+                    except Exception:
+                        continue
+            if browser_hit and label not in found_browsers:
+                found_browsers.append(label)
+        except OSError:
+            continue
+    return found_browsers, discovered_ids
+
+
+def detect_installed_chrome_extension(ext_id: str = OFFICIAL_CHROME_EXT_ID) -> list[str]:
+    """Read-only check for whether the Chrome/Edge/Brave extension is installed locally."""
+    browsers, _ids = detect_installed_chrome_extension_details(ext_id)
+    return browsers
 
 VRAM_IDLE_SECONDS: dict[str, int | None] = {
     "idle_5m": 300,
@@ -239,6 +336,7 @@ class HeadlessNativeBackend:
         self._warming = False
         self._generation = 0
         self._idle_timer: threading.Timer | None = None
+        self._shared_server_file = self._crispasr_cache_dir.parent / "active_vtt_server.json"
 
         self._device, _ct, self._device_label = detect_gpu_fn()
         self._engine = ""
@@ -306,14 +404,43 @@ class HeadlessNativeBackend:
             self._model_path = ""
             self._model_short = ""
 
+    def _probe_shared_gguf_port(self, expected_model_path: str) -> int:
+        """Check if Blaze Desktop's Floating Widget already has this exact GGUF model warm on localhost."""
+        try:
+            if not expected_model_path or not self._shared_server_file.is_file():
+                return 0
+            info = json.loads(self._shared_server_file.read_text(encoding="utf-8"))
+            if str(info.get("engine", "")) != "gguf":
+                return 0
+            port = int(info.get("port", 0))
+            if port <= 0:
+                return 0
+            shared_path = Path(str(info.get("model_path", ""))).resolve()
+            if shared_path != Path(expected_model_path).resolve():
+                return 0
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.25) as resp:
+                if resp.status == 200:
+                    return port
+        except Exception:
+            pass
+        return 0
+
     @property
     def is_warm(self) -> bool:
         with self._lock:
-            if not self._model_path or self._loaded_key != (self._engine, self._model_path):
+            if not self._model_path:
                 return False
-            if self._engine == "gguf":
-                return self._server_proc is not None and self._server_proc.poll() is None and self._server_port > 0
-            return self._whisper_model is not None
+            if self._loaded_key == (self._engine, self._model_path):
+                if self._engine == "gguf":
+                    if self._server_proc is not None and self._server_proc.poll() is None and self._server_port > 0:
+                        return True
+                elif self._whisper_model is not None:
+                    return True
+            engine = self._engine
+            mpath = self._model_path
+        if engine == "gguf":
+            return self._probe_shared_gguf_port(mpath) > 0
+        return False
 
     def status_payload(self) -> dict:
         return {
@@ -552,10 +679,33 @@ class HeadlessNativeBackend:
         with self._lock:
             engine = self._engine
             port = self._server_port
+            mpath = self._model_path
             wmodel = self._whisper_model
 
+        used_shared = False
         if engine == "gguf":
-            text = self._infer_gguf_http(port, wav_bytes, use_lang)
+            if port <= 0:
+                shared_port = self._probe_shared_gguf_port(mpath)
+                if shared_port > 0:
+                    port = shared_port
+                    used_shared = True
+                else:
+                    if not self._ensure_warm(gen):
+                        return {"ok": False, "error": "Model warmup cancelled."}
+                    with self._lock:
+                        port = self._server_port
+            try:
+                text = self._infer_gguf_http(port, wav_bytes, use_lang)
+            except Exception:
+                if not used_shared:
+                    raise
+                # Shared widget server exited mid-request — fall back seamlessly to headless server
+                used_shared = False
+                if not self._ensure_warm(gen):
+                    return {"ok": False, "error": "Model warmup cancelled."}
+                with self._lock:
+                    port = self._server_port
+                text = self._infer_gguf_http(port, wav_bytes, use_lang)
         else:
             if wmodel is None:
                 return {"ok": False, "error": "CPU Whisper model not loaded."}
@@ -569,10 +719,11 @@ class HeadlessNativeBackend:
         clean = _clean_text(text)
         dt_ms = int(round((time.monotonic() - t0) * 1000.0))
 
-        if self._vram_policy == "after_paste":
-            self.unload_vram()
-        else:
-            self._schedule_idle_timer()
+        if not used_shared:
+            if self._vram_policy == "after_paste":
+                self.unload_vram()
+            else:
+                self._schedule_idle_timer()
 
         return {
             "ok": True,
@@ -792,6 +943,11 @@ def register_chrome_native_host(
 
     ext_dir = runtime_root / "extension"
     ext_dir.mkdir(parents=True, exist_ok=True)
+
+    # Always authorize both the official Chrome Web Store ID and the local unpacked extension/ folder ID
+    for auto_id in (OFFICIAL_CHROME_EXT_ID, compute_unpacked_extension_id(ext_dir)):
+        if _EXT_ID_RE.match(auto_id) and auto_id not in cleaned_ids:
+            cleaned_ids.append(auto_id)
 
     # Preserve any previously registered IDs so dev unpacked + Chrome Web Store IDs both work
     manifest_path = ext_dir / f"{NATIVE_HOST_NAME}.json"

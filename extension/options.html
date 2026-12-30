@@ -154,8 +154,27 @@
       </div>
     </section>
 
+    <!-- Direct 1-Click Switch to Blaze Desktop Local Model -->
+    <section class="card desktop-takeover-card">
+      <div class="takeover-row">
+        <div class="takeover-copy">
+          <div class="item-title">⚡ Use Blaze Desktop Model in Chrome</div>
+          <p class="muted small">
+            Already have Blaze Desktop? Keep Chrome's 1-click toolbar button, but call your
+            powerful local Desktop GPU / 1 GB+ model instead of Chrome's lightweight in-browser model.
+          </p>
+          <div id="desktopQuickStatus" class="muted small takeover-status">
+            Currently using Chrome's built-in in-browser model.
+          </div>
+        </div>
+        <button id="btnUseDesktopModel" type="button" class="btn btn-primary btn-sm">
+          ⚡ Use Blaze Desktop Model
+        </button>
+      </div>
+    </section>
+
     <!-- Collapsible Power Options (Desktop Turbo, VRAM Policy, Language) -->
-    <details class="card instructions">
+    <details id="powerOptionsDetails" class="card instructions">
       <summary>⚙️ Power Options (Desktop Turbo, Idle Memory &amp; Language)</summary>
       <div class="instructions-body power-body">
         <div class="radio-group">
@@ -183,12 +202,11 @@
             </div>
             <div class="btn-group">
               <button id="btnReconnect" class="btn btn-secondary btn-sm">↻ Reconnect</button>
-              <button id="btnCopyId" class="btn btn-secondary btn-sm">Copy ID</button>
             </div>
           </div>
           <div id="setupNote" class="setup-note hidden">
-            In Blaze ASR Desktop, open <strong>⚙ → 🌐 Connect Chrome Extension…</strong> (or run
-            <code>app.py --register-chrome <span id="extIdInline"></span></code>), then click <strong>↻ Reconnect</strong>.
+            Open <strong>Blaze ASR Desktop</strong> and click <strong>⚡ Take Over Chrome</strong>
+            in the upper-right header, then click <strong>↻ Reconnect</strong>.
           </div>
           <div class="field">
             <label for="desktopModelSelect" class="label">Desktop Local Voice Model</label>

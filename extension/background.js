@@ -245,6 +245,21 @@ async function startDictation(tab) {
       if (!ping || !ping.ok) throw new Error((ping && ping.error) || "Desktop host unavailable");
     } catch (_) {
       setToolbarState(false);
+      chrome.action.setBadgeText({ text: "!" }).catch(() => {});
+      chrome.action.setBadgeBackgroundColor({ color: "#d29922" }).catch(() => {});
+      chrome.action.setTitle({
+        title: "Blaze Desktop model unavailable — switch to In-Browser model or reconnect",
+      }).catch(() => {});
+      if (activeTabId) {
+        const injected = await injectPillIntoTab(activeTabId);
+        if (injected) {
+          await sendToTabPill(activeTabId, {
+            type: "PILL_DESKTOP_OFFLINE",
+            message: "Desktop offline",
+          });
+          return;
+        }
+      }
       chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
       return;
     }
@@ -404,6 +419,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "PILL_STOP_CLICKED") {
     stopDictation().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === "PILL_SWITCH_TO_BROWSER") {
+    chrome.storage.local.set({ engineMode: "browser" }, async () => {
+      setToolbarState(false);
+      const tab = (_sender && _sender.tab) || (activeTabId ? { id: activeTabId, url: "" } : null);
+      if (tab) await startDictation(tab);
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg.type === "PILL_RETRY_DESKTOP") {
+    setToolbarState(false);
+    const tab = (_sender && _sender.tab) || (activeTabId ? { id: activeTabId, url: "" } : null);
+    Promise.resolve(tab ? startDictation(tab) : null).then(() => sendResponse({ ok: true }));
     return true;
   }
 

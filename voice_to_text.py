@@ -19,6 +19,7 @@ Features:
 from __future__ import annotations
 
 import atexit
+from collections import deque
 import ctypes
 from ctypes import wintypes
 import gc
@@ -58,6 +59,7 @@ from PySide6.QtGui import (
     QCursor,
     QFont,
     QIcon,
+    QKeySequence,
     QMouseEvent,
 )
 from PySide6.QtMultimedia import (
@@ -68,9 +70,11 @@ from PySide6.QtMultimedia import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
+    QKeySequenceEdit,
     QLabel,
     QMenu,
     QMessageBox,
@@ -184,6 +188,13 @@ if IS_WINDOWS:
     _WS_EX_NOACTIVATE = 0x08000000
     _WM_MOUSEACTIVATE = 0x0021
     _MA_NOACTIVATE = 3
+    _WM_HOTKEY = 0x0312
+    _MOD_ALT = 0x0001
+    _MOD_CONTROL = 0x0002
+    _MOD_SHIFT = 0x0004
+    _MOD_WIN = 0x0008
+    _MOD_NOREPEAT = 0x4000
+    _LIVE_HOTKEY_ID = 0xB1A2
 
     _INPUT_KEYBOARD = 1
     _KEYEVENTF_KEYUP = 0x0002
@@ -214,6 +225,10 @@ if IS_WINDOWS:
 
     _user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
     _user32.SendInput.restype = wintypes.UINT
+    _user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+    _user32.RegisterHotKey.restype = wintypes.BOOL
+    _user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.UnregisterHotKey.restype = wintypes.BOOL
 
     # Explicit 64-bit pointer signatures for Win32 clipboard APIs
     _user32.OpenClipboard.argtypes = [wintypes.HWND]
@@ -240,6 +255,93 @@ if IS_WINDOWS:
 
 
 _WIN_JOB_HANDLE: int | None = None
+
+_SPECIAL_VK_MAP: dict[str, int] = {
+    "SPACE": 0x20,
+    "TAB": 0x09,
+    "RETURN": 0x0D,
+    "ENTER": 0x0D,
+    "ESC": 0x1B,
+    "ESCAPE": 0x1B,
+    "BACKSPACE": 0x08,
+    "INS": 0x2D,
+    "INSERT": 0x2D,
+    "DEL": 0x2E,
+    "DELETE": 0x2E,
+    "HOME": 0x24,
+    "END": 0x23,
+    "PGUP": 0x21,
+    "PAGEUP": 0x21,
+    "PGDOWN": 0x22,
+    "PAGEDOWN": 0x22,
+    "UP": 0x26,
+    "DOWN": 0x28,
+    "LEFT": 0x25,
+    "RIGHT": 0x27,
+    "PAUSE": 0x13,
+    "`": 0xC0,
+    "QUOTELEFT": 0xC0,
+    "-": 0xBD,
+    "=": 0xBB,
+    "[": 0xDB,
+    "]": 0xDD,
+    "\\": 0xDC,
+    ";": 0xBA,
+    "'": 0xDE,
+    ",": 0xBC,
+    ".": 0xBE,
+    "/": 0xBF,
+}
+
+
+def parse_hotkey_to_win32(seq_str: str) -> tuple[int, int] | None:
+    """Parse a Qt key sequence string (e.g. 'Ctrl+Shift+Space' or 'F9') into Win32 (mods, vk)."""
+    raw = str(seq_str or "").strip()
+    if not raw:
+        return None
+    # Take only first chord if a multi-chord sequence was entered
+    chord = raw.split(",")[0].strip()
+    parts = [p.strip() for p in chord.split("+") if p.strip()]
+    if not parts:
+        return None
+
+    mods = 0
+    key_tok = ""
+    for tok in parts:
+        up = tok.upper()
+        if up in ("CTRL", "CONTROL"):
+            mods |= 0x0002
+        elif up == "ALT":
+            mods |= 0x0001
+        elif up == "SHIFT":
+            mods |= 0x0004
+        elif up in ("META", "WIN", "SUPER"):
+            mods |= 0x0008
+        else:
+            key_tok = tok
+
+    if not key_tok:
+        return None
+
+    up_key = key_tok.upper()
+    vk: int | None = None
+    is_fn_key = False
+    if len(up_key) == 1 and ("A" <= up_key <= "Z" or "0" <= up_key <= "9"):
+        vk = ord(up_key)
+    elif up_key.startswith("F") and up_key[1:].isdigit():
+        fnum = int(up_key[1:])
+        if 1 <= fnum <= 24:
+            vk = 0x70 + (fnum - 1)
+            is_fn_key = True
+    elif up_key in _SPECIAL_VK_MAP:
+        vk = _SPECIAL_VK_MAP[up_key]
+
+    if vk is None:
+        return None
+    # Require at least one modifier unless it's a Function key (F1–F24)
+    if mods == 0 and not is_fn_key:
+        return None
+    return mods, vk
 
 
 def bind_process_to_kill_on_close_job(proc: subprocess.Popen) -> None:
@@ -451,11 +553,14 @@ class ActiveWindowPasteHelper:
         text: str,
         preserve_clipboard: bool = True,
         auto_enter: bool = False,
+        add_trailing_space: bool = False,
     ) -> tuple[bool, str]:
         """Inject plain UTF-8 text into the currently focused cursor box across OS apps."""
         clean = text.strip()
         if not clean:
             return False, "Nothing to paste"
+        if add_trailing_space:
+            clean = f"{clean} "
 
         if IS_WINDOWS:
             prev_text = win32_get_clipboard_unicode() if preserve_clipboard else None
@@ -587,6 +692,7 @@ class MicRecorder(QObject):
         self._recording = False
         self._t0 = 0.0
         self._last_level_emit = 0.0
+        self._last_rms = 0.0
 
     @property
     def is_recording(self) -> bool:
@@ -684,9 +790,49 @@ class MicRecorder(QObject):
             now = time.monotonic()
             if now - self._last_level_emit >= 0.055 and self._active_format is not None:
                 self._last_level_emit = now
-                self.sig_level.emit(self._compute_rms(raw, self._active_format))
+                lvl = self._compute_rms(raw, self._active_format)
+                self._last_rms = lvl
+                self.sig_level.emit(lvl)
         except Exception as exc:
             log.debug("Audio drain warning: %s", exc)
+
+    def take_chunk_and_continue(self) -> np.ndarray:
+        """Slice buffered audio into 16 kHz mono PCM_16 without stopping the active mic stream."""
+        if not self._recording or self._active_format is None:
+            return np.zeros(0, dtype=np.int16)
+        self._drain_ready_bytes()
+        if not self._chunks:
+            return np.zeros(0, dtype=np.int16)
+        raw = b"".join(self._chunks)
+        self._chunks.clear()
+        return self._convert_to_16k_mono_int16(raw, self._active_format)
+
+    def trim_preroll(self, keep_sec: float = 0.35) -> None:
+        """Keep only the most recent ~keep_sec of buffered audio so Live mode never sends leading dead air."""
+        if not self._recording or self._active_format is None or not self._chunks:
+            return
+        self._drain_ready_bytes()
+        fmt = self._active_format
+        sfmt = fmt.sampleFormat()
+        bps = 2
+        if sfmt in (QAudioFormat.Float, QAudioFormat.Int32):
+            bps = 4
+        elif sfmt == QAudioFormat.UInt8:
+            bps = 1
+        bytes_per_sec = max(1, int(fmt.sampleRate()) * max(1, int(fmt.channelCount())) * bps)
+        max_bytes = max(bps * 160, int(bytes_per_sec * max(0.05, keep_sec)))
+        total = sum(len(c) for c in self._chunks)
+        if total <= max_bytes:
+            return
+        kept: list[bytes] = []
+        acc = 0
+        for chunk in reversed(self._chunks):
+            kept.append(chunk)
+            acc += len(chunk)
+            if acc >= max_bytes:
+                break
+        kept.reverse()
+        self._chunks = kept
 
     def pause_and_flush(self) -> np.ndarray:
         """Pause microphone capture cleanly (no object destruction) and return 16 kHz mono PCM_16."""
@@ -855,11 +1001,41 @@ class WarmVTTEngine(QObject):
         self._server_port: int = 0
         self._loaded_key: tuple[str, str] | None = None
         self._whisper_model = None
+        self._shared_server_file = self._crispasr_cache_dir.parent / "active_vtt_server.json"
 
         self._warming = False
         self._generation = 0
 
         atexit.register(self.unload_vram_sync)
+
+    def _publish_shared_server(self, port: int, pid: int, model_path: str) -> None:
+        try:
+            self._shared_server_file.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "port": int(port),
+                "pid": int(pid),
+                "engine": "gguf",
+                "model_path": str(Path(model_path).resolve()),
+                "updated_at": time.time(),
+            }
+            self._shared_server_file.write_text(json.dumps(payload), encoding="utf-8")
+        except Exception as exc:
+            log.debug("Could not publish shared VTT server info: %s", exc)
+
+    def _clear_shared_server(self, port: int = 0) -> None:
+        try:
+            if not self._shared_server_file.is_file():
+                return
+            if port > 0:
+                try:
+                    cur = json.loads(self._shared_server_file.read_text(encoding="utf-8"))
+                    if int(cur.get("port", 0)) != int(port):
+                        return
+                except Exception:
+                    pass
+            self._shared_server_file.unlink(missing_ok=True)
+        except Exception:
+            pass
 
     @property
     def is_warm(self) -> bool:
@@ -927,9 +1103,11 @@ class WarmVTTEngine(QObject):
     def unload_vram_sync(self) -> None:
         """Immediately terminate warm CrispASR server / free CTranslate2 weights from RAM & VRAM."""
         proc_to_kill: subprocess.Popen | None = None
+        old_port = 0
         had_resources = False
         with self._lock:
             proc_to_kill = self._server_proc
+            old_port = self._server_port
             self._server_proc = None
             self._server_port = 0
             if self._whisper_model is not None:
@@ -938,6 +1116,9 @@ class WarmVTTEngine(QObject):
             if proc_to_kill is not None:
                 had_resources = True
             self._loaded_key = None
+
+        if old_port > 0 or proc_to_kill is not None:
+            self._clear_shared_server(old_port)
 
         if proc_to_kill is not None:
             try:
@@ -1062,6 +1243,7 @@ class WarmVTTEngine(QObject):
                     self._server_proc = proc
                     self._server_port = port
                     self._loaded_key = (engine, mpath)
+                self._publish_shared_server(port, proc.pid, mpath)
             else:
                 from faster_whisper import WhisperModel
 
@@ -1433,6 +1615,14 @@ class VoiceToTextWidget(QWidget):
         self._held_text: str = ""
         self._last_pasted_text: str = ""
         self._pending_paste_after_pause: bool = False
+        self._live_session_active: bool = False
+        self._live_stopping: bool = False
+        self._live_infer_busy: bool = False
+        self._live_speech_seen: bool = False
+        self._live_last_voice_ts: float = 0.0
+        self._live_chunk_start_ts: float = 0.0
+        self._live_queue: deque[np.ndarray] = deque()
+        self._registered_live_hotkey: str = ""
         self._peek_until: float = 0.0
         self._models_cache: list[dict] = []
         self._state_key = "cold"
@@ -1460,11 +1650,73 @@ class VoiceToTextWidget(QWidget):
         self._engine.sig_transcript_ready.connect(self._on_transcript_ready)
         self._engine.sig_error.connect(self._on_error_msg)
 
-    # ── Win32 Focus Shield ─────────────────────────────────────────────────
+    # ── Win32 Focus Shield & Global Live Hotkey ────────────────────────────
+    def _live_btn_idle_tooltip(self) -> str:
+        hk = self._registered_live_hotkey or str(self._settings.value("vtt/live_hotkey", "")).strip()
+        tag = f" [{hk}]" if hk else ""
+        return (
+            f"Live Auto-Paste (Blind Copy){tag} — click to speak and paste phrases in real time "
+            "wherever your cursor is (no Paste click needed). Click again to stop."
+        )
+
+    def unregister_live_hotkey(self) -> None:
+        if IS_WINDOWS and self._registered_live_hotkey:
+            try:
+                _user32.UnregisterHotKey(int(self.winId()), _LIVE_HOTKEY_ID)
+            except Exception:
+                pass
+        self._registered_live_hotkey = ""
+
+    def register_live_hotkey(self, seq_str: str, persist: bool = True) -> tuple[bool, str]:
+        """Register a single-chord Win32 global hotkey for Live Auto-Paste without hijacking taken combos."""
+        clean = str(seq_str or "").strip().split(",")[0].strip()
+        prev_hk = self._registered_live_hotkey
+        self.unregister_live_hotkey()
+
+        if not clean:
+            if persist:
+                self._settings.setValue("vtt/live_hotkey", "")
+                self._settings.sync()
+            if not self._live_session_active:
+                self._btn_live.setToolTip(self._live_btn_idle_tooltip())
+            return True, "Hotkey cleared"
+
+        if not IS_WINDOWS:
+            return False, "Global hotkeys are currently supported on Windows only."
+
+        parsed = parse_hotkey_to_win32(clean)
+        if parsed is None:
+            if prev_hk:
+                self.register_live_hotkey(prev_hk, persist=False)
+            return False, "Use a modifier (Ctrl, Alt, Shift) + key, or a Function key (F1–F24)."
+
+        mods, vk = parsed
+        ok = bool(_user32.RegisterHotKey(int(self.winId()), _LIVE_HOTKEY_ID, mods | _MOD_NOREPEAT, vk))
+        if not ok:
+            if prev_hk:
+                self.register_live_hotkey(prev_hk, persist=False)
+            return (
+                False,
+                f"'{clean}' is already in use by Windows or another app. Please choose another hotkey.",
+            )
+
+        self._registered_live_hotkey = clean
+        if persist:
+            self._settings.setValue("vtt/live_hotkey", clean)
+            self._settings.sync()
+        if not self._live_session_active:
+            self._btn_live.setToolTip(self._live_btn_idle_tooltip())
+        return True, clean
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if IS_WINDOWS:
             apply_win32_no_activate(int(self.winId()), click_through=False)
+            saved_hk = str(self._settings.value("vtt/live_hotkey", "")).strip()
+            if saved_hk and self._registered_live_hotkey != saved_hk:
+                ok, msg = self.register_live_hotkey(saved_hk, persist=False)
+                if not ok:
+                    log.warning("Saved Live hotkey '%s' unavailable: %s", saved_hk, msg)
 
     def hideEvent(self, event) -> None:
         self._hover_popup.hide()
@@ -1476,6 +1728,9 @@ class VoiceToTextWidget(QWidget):
                 msg = wintypes.MSG.from_address(int(message))
                 if msg.message == _WM_MOUSEACTIVATE:
                     return True, _MA_NOACTIVATE
+                if msg.message == _WM_HOTKEY and msg.wParam == _LIVE_HOTKEY_ID:
+                    QTimer.singleShot(0, self._on_live_toggle_clicked)
+                    return True, 0
             except Exception:
                 pass
         return super().nativeEvent(eventType, message)
@@ -1522,17 +1777,32 @@ class VoiceToTextWidget(QWidget):
         self._level_bar.hide()
         top.addWidget(self._level_bar)
 
-        self._btn_record = QPushButton("🔴 Record")
+        self._btn_record = QPushButton("🔴")
         self._btn_record.setObjectName("vttRecordBtn")
+        self._btn_record.setFixedWidth(34)
         self._btn_record.setFocusPolicy(Qt.NoFocus)
         self._btn_record.setCursor(Qt.PointingHandCursor)
         self._btn_record.setAttribute(Qt.WA_AlwaysShowToolTips, True)
-        self._btn_record.setToolTip("Record / Pause speech (hover bar anytime to preview held sentence)")
+        self._btn_record.setToolTip("Record / Pause — speak & hold sentence before pasting (hover bar to preview)")
         self._btn_record.clicked.connect(self._on_record_pause_clicked)
         top.addWidget(self._btn_record)
 
-        self._btn_paste = QPushButton("📋 Paste")
+        self._btn_live = QPushButton("⚡")
+        self._btn_live.setObjectName("vttLiveBtn")
+        self._btn_live.setFixedWidth(34)
+        self._btn_live.setFocusPolicy(Qt.NoFocus)
+        self._btn_live.setCursor(Qt.PointingHandCursor)
+        self._btn_live.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+        self._btn_live.setToolTip(
+            "Live Auto-Paste (Blind Copy) — click to speak and paste phrases in real time "
+            "wherever your cursor is (no Paste click needed). Click again to stop."
+        )
+        self._btn_live.clicked.connect(self._on_live_toggle_clicked)
+        top.addWidget(self._btn_live)
+
+        self._btn_paste = QPushButton("📋")
         self._btn_paste.setObjectName("vttPasteBtn")
+        self._btn_paste.setFixedWidth(34)
         self._btn_paste.setFocusPolicy(Qt.NoFocus)
         self._btn_paste.setCursor(Qt.PointingHandCursor)
         self._btn_paste.setAttribute(Qt.WA_AlwaysShowToolTips, True)
@@ -1541,10 +1811,11 @@ class VoiceToTextWidget(QWidget):
         self._btn_paste.clicked.connect(self._on_paste_clicked)
         top.addWidget(self._btn_paste)
 
-        self._btn_clear = QPushButton("✕")
-        self._btn_clear.setObjectName("vttIconBtn")
-        self._btn_clear.setFixedWidth(26)
+        self._btn_clear = QPushButton("C")
+        self._btn_clear.setObjectName("vttClearBtn")
+        self._btn_clear.setFixedWidth(28)
         self._btn_clear.setFocusPolicy(Qt.NoFocus)
+        self._btn_clear.setCursor(Qt.PointingHandCursor)
         self._btn_clear.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self._btn_clear.setEnabled(False)
         self._btn_clear.setToolTip("Clear held sentence")
@@ -1567,7 +1838,7 @@ class VoiceToTextWidget(QWidget):
         self._btn_gear.setFixedWidth(28)
         self._btn_gear.setFocusPolicy(Qt.NoFocus)
         self._btn_gear.setAttribute(Qt.WA_AlwaysShowToolTips, True)
-        self._btn_gear.setToolTip("VRAM behavior, microphone, paste options & full app")
+        self._btn_gear.setToolTip("Live Auto-Paste, silence cadence, VRAM, microphone & full app")
         self._btn_gear.clicked.connect(self._show_settings_menu)
         top.addWidget(self._btn_gear)
 
@@ -1580,17 +1851,18 @@ class VoiceToTextWidget(QWidget):
         self._btn_hide.clicked.connect(self.hide)
         top.addWidget(self._btn_hide)
 
-        self._btn_close = QPushButton("×")
+        self._btn_close = QPushButton("✕")
         self._btn_close.setObjectName("vttCloseBtn")
-        self._btn_close.setFixedWidth(24)
+        self._btn_close.setFixedSize(28, 28)
         self._btn_close.setFocusPolicy(Qt.NoFocus)
+        self._btn_close.setCursor(Qt.PointingHandCursor)
         self._btn_close.setAttribute(Qt.WA_AlwaysShowToolTips, True)
-        self._btn_close.setToolTip("Quit Voice-to-Text and free VRAM")
+        self._btn_close.setToolTip("Quit Blaze ASR completely & free VRAM")
         self._btn_close.clicked.connect(self.sig_request_quit.emit)
         top.addWidget(self._btn_close)
 
         outer.addWidget(self._card)
-        self.setFixedWidth(565)
+        self.setFixedWidth(500)
 
     def apply_theme(self, mode: str) -> None:
         self._theme = "light" if str(mode).lower() == "light" else "dark"
@@ -1606,10 +1878,17 @@ class VoiceToTextWidget(QWidget):
         accent = "#09846b" if is_light else "#00d4aa"
         accent_fg = "#ffffff" if is_light else "#0d1117"
 
-        rec_active = self._recorder.is_recording
+        rec_active = self._recorder.is_recording and not self._live_session_active
+        live_active = self._live_session_active
+        live_pref = self._bool_setting("vtt/live_auto_paste", False)
         # While recording -> Amber/Coral Pause button; while paused/idle -> crisp Green/Blue Record button
         rec_bg = "#d29922" if rec_active else ("#1f6feb" if is_light else "#238636")
         rec_hover = "#e3b341" if rec_active else ("#388bfd" if is_light else "#2ea043")
+        live_bg = "#da3633" if live_active else ("#6e40c9" if live_pref else btn_bg)
+        live_fg = "#ffffff" if (live_active or live_pref) else fg
+        live_hover = "#f85149" if live_active else ("#8957e5" if live_pref else btn_hover)
+        clear_bg = "#4b5563" if is_light else "#30363d"
+        clear_hover = "#374151" if is_light else "#484f58"
 
         self._shadow.setColor(QColor(0, 0, 0, 45 if is_light else 130))
         self._card.setStyleSheet(f"""
@@ -1627,25 +1906,55 @@ class VoiceToTextWidget(QWidget):
                 color: #ffffff;
                 border: none;
                 border-radius: 7px;
-                padding: 5px 12px;
+                padding: 5px 6px;
                 font-family: "Segoe UI";
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }}
             QPushButton#vttRecordBtn:hover {{
                 background-color: {rec_hover};
+            }}
+            QPushButton#vttLiveBtn {{
+                background-color: {live_bg};
+                color: {live_fg};
+                border: 1px solid {live_bg if (live_active or live_pref) else border};
+                border-radius: 7px;
+                padding: 5px 6px;
+                font-family: "Segoe UI";
+                font-size: 12px;
+                font-weight: bold;
+            }}
+            QPushButton#vttLiveBtn:hover {{
+                background-color: {live_hover};
             }}
             QPushButton#vttPasteBtn {{
                 background-color: {accent};
                 color: {accent_fg};
                 border: none;
                 border-radius: 7px;
-                padding: 5px 12px;
+                padding: 5px 6px;
+                font-family: "Segoe UI";
+                font-size: 12px;
+                font-weight: bold;
+            }}
+            QPushButton#vttPasteBtn:disabled {{
+                background-color: {btn_bg};
+                color: {muted};
+            }}
+            QPushButton#vttClearBtn {{
+                background-color: {clear_bg};
+                color: #ffffff;
+                border: 1px solid {border};
+                border-radius: 6px;
+                padding: 4px 6px;
                 font-family: "Segoe UI";
                 font-size: 11px;
                 font-weight: bold;
             }}
-            QPushButton#vttPasteBtn:disabled {{
+            QPushButton#vttClearBtn:hover {{
+                background-color: {clear_hover};
+            }}
+            QPushButton#vttClearBtn:disabled {{
                 background-color: {btn_bg};
                 color: {muted};
             }}
@@ -1662,15 +1971,16 @@ class VoiceToTextWidget(QWidget):
                 background-color: {btn_hover};
             }}
             QPushButton#vttCloseBtn {{
-                background-color: transparent;
-                color: {muted};
+                background-color: #da3633;
+                color: #ffffff;
                 border: none;
-                border-radius: 6px;
+                border-radius: 7px;
+                font-family: "Segoe UI";
                 font-size: 14px;
                 font-weight: bold;
             }}
             QPushButton#vttCloseBtn:hover {{
-                background-color: #da3633;
+                background-color: #f85149;
                 color: #ffffff;
             }}
             QProgressBar#vttLevel {{
@@ -1914,6 +2224,35 @@ class VoiceToTextWidget(QWidget):
             lang_menu.addAction(act_l)
 
         menu.addSeparator()
+        act_live_mode = QAction("⚡ Live Auto-Paste (Real-Time Typing)", menu)
+        act_live_mode.setCheckable(True)
+        act_live_mode.setChecked(self._bool_setting("vtt/live_auto_paste", False))
+        act_live_mode.toggled.connect(self._on_live_pref_toggled)
+        menu.addAction(act_live_mode)
+
+        cadence_menu = menu.addMenu("⏱ Live Silence Cadence")
+        cadence_grp = QActionGroup(cadence_menu)
+        cadence_grp.setExclusive(True)
+        cur_silence_ms = int(self._settings.value("vtt/live_silence_ms", 700))
+        for ms_val, label in [
+            (400, "Fast (0.4 s)"),
+            (700, "Balanced (0.7 s — Default)"),
+            (1200, "Relaxed (1.2 s)"),
+            (2000, "Patient (2.0 s)"),
+        ]:
+            act_c = QAction(label, cadence_menu)
+            act_c.setCheckable(True)
+            act_c.setChecked(cur_silence_ms == ms_val)
+            act_c.triggered.connect(lambda _c=False, m=ms_val: self._set_live_silence_ms(m))
+            cadence_grp.addAction(act_c)
+            cadence_menu.addAction(act_c)
+
+        cur_hk = self._registered_live_hotkey or str(self._settings.value("vtt/live_hotkey", "")).strip()
+        hk_label = f"⌨ Live Hotkey: {cur_hk}…" if cur_hk else "⌨ Set Live Hotkey…"
+        act_hk = menu.addAction(hk_label)
+        act_hk.triggered.connect(self._open_live_hotkey_dialog)
+
+        menu.addSeparator()
         act_autoclear = QAction("Auto-Clear Held Text After Paste", menu)
         act_autoclear.setCheckable(True)
         act_autoclear.setChecked(self._bool_setting("vtt/auto_clear_on_paste", True))
@@ -1942,7 +2281,13 @@ class VoiceToTextWidget(QWidget):
         act_theme = menu.addAction(theme_lbl)
         act_theme.triggered.connect(lambda: self._theme_toggle_cb(next_theme))
 
-        act_chrome = menu.addAction("🌐 Connect Chrome Extension…")
+        chrome_linked = self._bool_setting("chrome/native_linked", False)
+        chrome_lbl = (
+            "🧩 Chrome Extension: Linked ✓ (Re-link…)"
+            if chrome_linked
+            else "🧩 Chrome Extension: Not Linked (Connect…)"
+        )
+        act_chrome = menu.addAction(chrome_lbl)
         act_chrome.triggered.connect(self.sig_request_chrome_connect.emit)
 
         act_full = menu.addAction("🗔 Open Full Blaze ASR Transcriber")
@@ -1970,7 +2315,79 @@ class VoiceToTextWidget(QWidget):
         self._settings.setValue(key, bool(val))
         self._settings.sync()
 
-    # ── Record / Pause, Hover Sentence & Paste Actions ─────────────────────
+    def _on_live_pref_toggled(self, enabled: bool) -> None:
+        self._save_toggle("vtt/live_auto_paste", enabled)
+        self.apply_theme(self._theme)
+
+    def _set_live_silence_ms(self, ms: int) -> None:
+        self._settings.setValue("vtt/live_silence_ms", int(ms))
+        self._settings.sync()
+
+    def _open_live_hotkey_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Live Auto-Paste Hotkey")
+        dlg.setWindowFlags(dlg.windowFlags() | Qt.WindowStaysOnTopHint)
+        dlg.setMinimumWidth(340)
+
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(10)
+
+        hint = QLabel(
+            "Press a key combination to toggle ⚡ Live Auto-Paste from anywhere.\n"
+            "If a combo is already taken by another app, you'll be asked to pick another."
+        )
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        key_edit = QKeySequenceEdit(dlg)
+        if hasattr(key_edit, "setMaximumSequenceLength"):
+            key_edit.setMaximumSequenceLength(1)
+        cur_hk = self._registered_live_hotkey or str(self._settings.value("vtt/live_hotkey", "")).strip()
+        if cur_hk:
+            key_edit.setKeySequence(QKeySequence(cur_hk))
+        lay.addWidget(key_edit)
+
+        err_lbl = QLabel("")
+        err_lbl.setWordWrap(True)
+        err_lbl.setStyleSheet("color: #f85149; font-weight: 600;")
+        err_lbl.hide()
+        lay.addWidget(err_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_clear = QPushButton("Disable / Clear")
+        btn_cancel = QPushButton("Cancel")
+        btn_save = QPushButton("Save Hotkey")
+        btn_save.setDefault(True)
+        btn_row.addWidget(btn_clear)
+        btn_row.addStretch(1)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_save)
+        lay.addLayout(btn_row)
+
+        def _do_clear() -> None:
+            self.register_live_hotkey("", persist=True)
+            self._status_lbl.setText("Hotkey cleared")
+            dlg.accept()
+
+        def _do_save() -> None:
+            seq = key_edit.keySequence().toString(QKeySequence.PortableText).strip()
+            ok, msg = self.register_live_hotkey(seq, persist=True)
+            if not ok:
+                err_lbl.setText(f"⚠ {msg}")
+                err_lbl.show()
+                key_edit.clear()
+                key_edit.setFocus()
+                return
+            self._status_lbl.setText(f"Hotkey: {msg}" if seq else "Hotkey cleared")
+            dlg.accept()
+
+        btn_clear.clicked.connect(_do_clear)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_save.clicked.connect(_do_save)
+        key_edit.setFocus()
+        dlg.exec()
+
+    # ── Record / Pause, Live Auto-Paste, Hover Sentence & Paste Actions ────
     def current_held_text(self) -> str:
         return self._held_text.strip()
 
@@ -1978,22 +2395,24 @@ class VoiceToTextWidget(QWidget):
         clean = text.strip()
         self._held_text = clean
         has_txt = bool(clean)
-        words = len(clean.split()) if has_txt else 0
 
         rec = self._recorder.is_recording
-        self._btn_paste.setEnabled(has_txt or rec)
-        self._btn_paste.setText(f"📋 Paste ({words}w)" if has_txt else "📋 Paste")
+        self._btn_paste.setEnabled((has_txt or (rec and not self._live_session_active)) and not self._live_session_active)
+        self._btn_paste.setText("📋")
         self._btn_clear.setEnabled(has_txt and not rec)
 
         if not rec:
-            self._btn_record.setText("🔴 Record")
+            self._btn_record.setText("🔴")
+            self._btn_live.setText("⚡")
 
         # Update hover tooltips as well as the instant hover bubble
         tip_sentence = f"Held sentence:\n{clean}" if has_txt else "Hover here after pausing to inspect held sentence"
         self._card.setToolTip(tip_sentence)
         self._status_lbl.setToolTip(tip_sentence)
         self._btn_record.setToolTip(
-            tip_sentence if has_txt else "Click to record speech; click Pause to hold sentence"
+            f"Record / Pause — {tip_sentence}"
+            if has_txt
+            else "Record / Pause — speak & hold sentence before pasting (hover bar to preview)"
         )
 
         if has_txt and peek_sec > 0:
@@ -2004,22 +2423,117 @@ class VoiceToTextWidget(QWidget):
             self._peek_until = 0.0
             self._hover_popup.hide()
 
+    def _ensure_model_ready(self) -> bool:
+        if self._engine.model_path:
+            return True
+        self._models_cache = self._refresh_models_cb()
+        self.sync_models_and_selection(self._models_cache)
+        if self._engine.model_path:
+            return True
+        reply = QMessageBox.question(
+            self,
+            "No Local Model Installed",
+            "Download a lightweight Voice-to-Text model now?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            self.sig_request_download.emit()
+        return False
+
+    def _on_live_toggle_clicked(self) -> None:
+        """Start or stop real-time VAD-chunked Live Auto-Paste (Blind Copy) dictation."""
+        try:
+            if self._live_session_active:
+                self._stop_live_session()
+                return
+
+            # If classic Hold recording is running, stop & flush it first before starting Live
+            if self._recorder.is_recording:
+                self._pause_and_transcribe(paste_when_ready=False)
+                return
+
+            if not self._ensure_model_ready():
+                return
+
+            mic_pref = str(self._settings.value("vtt/mic_device", ""))
+            if not self._recorder.start(mic_pref):
+                return
+
+            now = time.monotonic()
+            self._live_session_active = True
+            self._live_stopping = False
+            self._live_speech_seen = False
+            self._live_last_voice_ts = now
+            self._live_chunk_start_ts = now
+            self._live_queue.clear()
+            self._idle_timer.stop()
+
+            if not self._engine.is_warm:
+                self._engine.start_warmup_async()
+
+            self._btn_live.setText("⏹")
+            self._btn_live.setToolTip("Stop Live Auto-Paste dictation")
+            self._btn_record.setEnabled(False)
+            self._btn_paste.setEnabled(False)
+            self._btn_clear.setEnabled(False)
+            self._level_bar.setValue(0)
+            self._level_bar.show()
+            self._status_dot.setText("⚡")
+            self._status_lbl.setText("Live 0:00")
+            self.apply_theme(self._theme)
+        except Exception as exc:
+            log.exception("Live Auto-Paste toggle error")
+            self._on_error_msg(f"Live dictation error:\n{exc}")
+
+    def _stop_live_session(self) -> None:
+        self._live_session_active = False
+        self._live_stopping = True
+        pcm = self._recorder.pause_and_flush()
+        self._level_bar.hide()
+        self._btn_live.setText("⏳")
+        self._btn_live.setEnabled(False)
+        self._status_dot.setText("🟡")
+        self._status_lbl.setText("Live · finishing…")
+        self.apply_theme(self._theme)
+
+        if self._live_speech_seen and len(pcm) >= int(16000 * 0.25):
+            self._live_queue.append(pcm)
+        self._live_speech_seen = False
+        self._pump_live_queue()
+
+    def _pump_live_queue(self) -> None:
+        if self._live_infer_busy:
+            return
+        if self._live_queue:
+            pcm = self._live_queue.popleft()
+            self._live_infer_busy = True
+            self._engine.transcribe_pcm_async(pcm, unload_after=False)
+            return
+        if self._live_stopping:
+            self._live_stopping = False
+            self._btn_live.setEnabled(True)
+            self._btn_live.setText("⚡")
+            self._btn_live.setToolTip(self._live_btn_idle_tooltip())
+            self._btn_record.setEnabled(True)
+            self._set_held_text(self.current_held_text())
+            self._status_dot.setText("🟢" if self._engine.is_warm else "⚪")
+            self._status_lbl.setText("Live stopped")
+            self.apply_theme(self._theme)
+            if self.get_vram_policy() == "after_paste":
+                self._engine.unload_vram_async()
+            else:
+                self._restart_idle_timer()
+
     def _on_record_pause_clicked(self) -> None:
         try:
+            # If user enabled Live Auto-Paste preference in ⚙ menu, clicking 🔴 launches Live mode
+            if self._bool_setting("vtt/live_auto_paste", False) and not self._recorder.is_recording:
+                self._on_live_toggle_clicked()
+                return
+
             if not self._recorder.is_recording:
-                if not self._engine.model_path:
-                    self._models_cache = self._refresh_models_cb()
-                    self.sync_models_and_selection(self._models_cache)
-                    if not self._engine.model_path:
-                        reply = QMessageBox.question(
-                            self,
-                            "No Local Model Installed",
-                            "Download a lightweight Voice-to-Text model now?",
-                            QMessageBox.Yes | QMessageBox.No,
-                        )
-                        if reply == QMessageBox.Yes:
-                            self.sig_request_download.emit()
-                        return
+                if not self._ensure_model_ready():
+                    return
 
                 mic_pref = str(self._settings.value("vtt/mic_device", ""))
                 if not self._recorder.start(mic_pref):
@@ -2030,13 +2544,15 @@ class VoiceToTextWidget(QWidget):
                 if not self._engine.is_warm:
                     self._engine.start_warmup_async()
 
-                self._btn_record.setText("⏸ Pause (0:00)")
+                self._btn_record.setText("⏸")
+                self._btn_record.setToolTip("Pause recording & transcribe into held buffer")
+                self._btn_live.setEnabled(False)
                 self._btn_paste.setEnabled(True)  # clicking Paste while recording auto-pauses & pastes!
                 self._btn_clear.setEnabled(False)
                 self._level_bar.setValue(0)
                 self._level_bar.show()
                 self._status_dot.setText("🔴")
-                self._status_lbl.setText("Recording…")
+                self._status_lbl.setText("Rec 0:00")
                 self.apply_theme(self._theme)
             else:
                 self._pause_and_transcribe(paste_when_ready=False)
@@ -2049,7 +2565,8 @@ class VoiceToTextWidget(QWidget):
         pcm = self._recorder.pause_and_flush()
         self._level_bar.hide()
         self._btn_record.setEnabled(False)
-        self._btn_record.setText("⏳…")
+        self._btn_record.setText("⏳")
+        self._btn_live.setEnabled(False)
         self._btn_paste.setEnabled(False)
         self._status_dot.setText("🟡")
         self._status_lbl.setText("Paused · ASR…")
@@ -2057,7 +2574,30 @@ class VoiceToTextWidget(QWidget):
         self._engine.transcribe_pcm_async(pcm, unload_after=False)
 
     def _on_transcript_ready(self, new_text: str, _dt: float) -> None:
+        # Handle Live Auto-Paste slice completion
+        if self._live_infer_busy:
+            self._live_infer_busy = False
+            clean = new_text.strip()
+            if clean:
+                self._paster.poll_foreground()
+                preserve = self._bool_setting("vtt/preserve_clipboard", True)
+                is_final_live = self._live_stopping and not self._live_queue
+                auto_enter = is_final_live and self._bool_setting("vtt/auto_enter", False)
+                ok, _msg = self._paster.paste_plain_text(
+                    clean,
+                    preserve_clipboard=preserve,
+                    auto_enter=auto_enter,
+                    add_trailing_space=True,
+                )
+                self._last_pasted_text = clean
+                if ok:
+                    words = len(clean.split())
+                    self._status_lbl.setText(f"⚡ Pasted {words}w")
+            self._pump_live_queue()
+            return
+
         self._btn_record.setEnabled(True)
+        self._btn_live.setEnabled(True)
         existing = self.current_held_text()
         if new_text:
             merged = f"{existing} {new_text}".strip() if existing else new_text
@@ -2128,6 +2668,12 @@ class VoiceToTextWidget(QWidget):
     def _on_mic_level(self, level: float) -> None:
         if self._recorder.is_recording:
             self._level_bar.setValue(int(round(level * 100.0)))
+            if self._live_session_active and level >= 0.065:
+                now = time.monotonic()
+                if not self._live_speech_seen:
+                    self._live_chunk_start_ts = now
+                self._live_speech_seen = True
+                self._live_last_voice_ts = now
 
     def _is_cursor_over_bar(self) -> bool:
         if not self.isVisible():
@@ -2146,7 +2692,29 @@ class VoiceToTextWidget(QWidget):
 
         if self._recorder.is_recording:
             secs = int(self._recorder.elapsed_sec())
-            self._btn_record.setText(f"⏸ Pause ({secs // 60}:{secs % 60:02d})")
+            if self._live_session_active:
+                self._status_lbl.setText(f"Live {secs // 60}:{secs % 60:02d}")
+                now = time.monotonic()
+                if not self._live_speech_seen:
+                    # Rolling 350 ms pre-roll: discard old dead air so Live sends crisp, tight speech!
+                    self._recorder.trim_preroll(0.35)
+                else:
+                    silence_sec = max(
+                        0.3,
+                        min(3.0, int(self._settings.value("vtt/live_silence_ms", 700)) / 1000.0),
+                    )
+                    if (now - self._live_last_voice_ts >= silence_sec) or (
+                        now - self._live_chunk_start_ts >= 14.0
+                    ):
+                        pcm = self._recorder.take_chunk_and_continue()
+                        self._live_speech_seen = False
+                        self._live_chunk_start_ts = now
+                        # Guard against tiny clicks/noise bursts wasting GPU cycles
+                        if len(pcm) >= int(16000 * 0.35) and int(np.max(np.abs(pcm))) >= 450:
+                            self._live_queue.append(pcm)
+                            self._pump_live_queue()
+            else:
+                self._status_lbl.setText(f"Rec {secs // 60}:{secs % 60:02d}")
 
         # Instant hover sentence bubble: shows whenever cursor hovers over the floating bar
         if held and self.isVisible() and (self._is_cursor_over_bar() or time.monotonic() < self._peek_until):
@@ -2177,7 +2745,12 @@ class VoiceToTextWidget(QWidget):
             self._restart_idle_timer()
 
     def _on_error_msg(self, msg: str) -> None:
+        self._live_session_active = False
+        self._live_stopping = False
+        self._live_infer_busy = False
+        self._live_queue.clear()
         self._btn_record.setEnabled(True)
+        self._btn_live.setEnabled(True)
         self._level_bar.hide()
         self.apply_theme(self._theme)
         self._set_held_text(self.current_held_text())
@@ -2327,6 +2900,7 @@ class VoiceToTextController(QObject):
 
     def shutdown(self) -> None:
         self.recorder.release_hardware()
+        self.widget.unregister_live_hotkey()
         self.widget.save_position()
         self.widget.hide()
         if self.tray is not None:

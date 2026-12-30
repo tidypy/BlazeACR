@@ -40,11 +40,12 @@ const el = {
   dlProgressText: document.getElementById("dlProgressText"),
   nativeStatus: document.getElementById("nativeStatus"),
   btnReconnect: document.getElementById("btnReconnect"),
-  btnCopyId: document.getElementById("btnCopyId"),
   setupNote: document.getElementById("setupNote"),
-  extIdInline: document.getElementById("extIdInline"),
   desktopModelSelect: document.getElementById("desktopModelSelect"),
   btnFreeDesktopVram: document.getElementById("btnFreeDesktopVram"),
+  btnUseDesktopModel: document.getElementById("btnUseDesktopModel"),
+  desktopQuickStatus: document.getElementById("desktopQuickStatus"),
+  powerOptionsDetails: document.getElementById("powerOptionsDetails"),
   cadenceRow: document.getElementById("cadenceRow"),
   silenceSlider: document.getElementById("silenceSlider"),
   silenceValue: document.getElementById("silenceValue"),
@@ -56,8 +57,6 @@ const el = {
   langSelect: document.getElementById("langSelect"),
   toast: document.getElementById("toast"),
 };
-
-el.extIdInline.textContent = chrome.runtime.id;
 
 function showToast(msg) {
   el.toast.textContent = msg;
@@ -101,12 +100,33 @@ function setBadge(kind, text) {
   el.statusBadgeText.textContent = text;
 }
 
+function updateDesktopTakeoverButton(mode, statusMsg = "", statusKind = "") {
+  if (!el.btnUseDesktopModel || !el.desktopQuickStatus) return;
+  const isDesktop = mode === "desktop";
+  el.btnUseDesktopModel.textContent = isDesktop
+    ? "🌐 Switch Back to In-Browser Model"
+    : "⚡ Use Blaze Desktop Model";
+  el.btnUseDesktopModel.className = isDesktop ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+  el.desktopQuickStatus.className = `muted small takeover-status${statusKind ? ` is-${statusKind}` : ""}`;
+  if (statusMsg) {
+    el.desktopQuickStatus.textContent = statusMsg;
+  } else {
+    el.desktopQuickStatus.textContent = isDesktop
+      ? "Connecting to Blaze Desktop local model…"
+      : "Currently using Chrome's built-in in-browser model.";
+  }
+}
+
 function updateEnginePanels(mode) {
   el.browserPanel.classList.toggle("hidden", mode !== "browser");
   el.desktopPanel.classList.toggle("hidden", mode !== "desktop");
+  const engRadio = document.querySelector(`input[name="engineMode"][value="${mode}"]`);
+  if (engRadio) engRadio.checked = true;
   if (mode === "desktop") {
+    updateDesktopTakeoverButton("desktop", "Connecting to Blaze Desktop local model…");
     refreshDesktopStatus();
   } else {
+    updateDesktopTakeoverButton("browser");
     chrome.storage.local.get({ browserModelReady: false }, (i) => {
       setBadge(i.browserModelReady ? "ok" : "", i.browserModelReady ? "Browser Ready" : "Model Not Cached");
     });
@@ -323,16 +343,34 @@ async function refreshDesktopStatus() {
 
   if (!res || !res.ok) {
     setBadge("err", "Desktop Offline");
-    el.nativeStatus.textContent = (res && res.error) || "Blaze ASR desktop host not registered";
+    const errText = (res && res.error) || "Blaze ASR desktop host not registered";
+    const isCustomDevBuild =
+      chrome.runtime.id !== "acdiifpoammlohhabhhdlembbppagbfa" && /forbidden/i.test(errText);
+    el.nativeStatus.textContent = isCustomDevBuild
+      ? `${errText} (Dev ID: ${chrome.runtime.id} — copied when you click Reconnect, then click Take Over Chrome)`
+      : errText;
+    if (isCustomDevBuild) {
+      navigator.clipboard.writeText(chrome.runtime.id).catch(() => {});
+    }
     el.setupNote.classList.remove("hidden");
     el.btnFreeDesktopVram.disabled = true;
+    updateDesktopTakeoverButton(
+      "desktop",
+      "Blaze Desktop not linked yet — click '⚡ Take Over Chrome' in Blaze Desktop, then click Reconnect.",
+      "warn"
+    );
     return;
   }
 
-  setBadge("ok", res.vram_warm ? "Turbo · VRAM Warm" : "Turbo · 0 VRAM");
+  setBadge("ok", res.vram_warm ? "Desktop Model · Warm" : "Desktop Model · Ready");
   el.nativeStatus.textContent = `✓ ${res.device_label || "Local"} · ${res.model_short || "Ready"}`;
   el.setupNote.classList.add("hidden");
   el.btnFreeDesktopVram.disabled = !res.vram_warm;
+  updateDesktopTakeoverButton(
+    "desktop",
+    `✓ Active — Chrome is now calling Blaze Desktop (${res.model_short || "Local Model"}) instead of the in-browser model.`,
+    "active"
+  );
 
   el.desktopModelSelect.innerHTML = "";
   const models = Array.isArray(res.models) ? res.models : [];
@@ -353,10 +391,6 @@ async function refreshDesktopStatus() {
 }
 
 el.btnReconnect.addEventListener("click", refreshDesktopStatus);
-el.btnCopyId.addEventListener("click", async () => {
-  await navigator.clipboard.writeText(chrome.runtime.id);
-  showToast("✓ Copied Extension ID.");
-});
 
 el.desktopModelSelect.addEventListener("change", async () => {
   const val = el.desktopModelSelect.value;
@@ -376,6 +410,24 @@ el.btnFreeDesktopVram.addEventListener("click", async () => {
     refreshDesktopStatus();
   }
 });
+
+if (el.btnUseDesktopModel) {
+  el.btnUseDesktopModel.addEventListener("click", () => {
+    chrome.storage.local.get({ engineMode: "browser" }, (items) => {
+      const next = items.engineMode === "desktop" ? "browser" : "desktop";
+      chrome.storage.local.set({ engineMode: next });
+      if (next === "desktop" && el.powerOptionsDetails) {
+        el.powerOptionsDetails.open = true;
+      }
+      updateEnginePanels(next);
+      showToast(
+        next === "desktop"
+          ? "Switched Chrome to call your Blaze Desktop model!"
+          : "Switched back to Chrome's in-browser model."
+      );
+    });
+  });
+}
 
 // ── Shared Dictation Settings ──────────────────────────────────────────────
 chrome.storage.local.get(DEFAULT_SETTINGS, (items) => {

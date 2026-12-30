@@ -519,6 +519,38 @@ input[type="range"] {
   text-decoration: none;
 }
 
+.desktop-takeover-card {
+  border-color: rgba(37, 99, 235, 0.25);
+}
+
+.takeover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.takeover-copy {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.takeover-status {
+  margin-top: 3px;
+  font-weight: 500;
+}
+
+.takeover-status.is-active {
+  color: var(--ok);
+}
+
+.takeover-status.is-warn {
+  color: var(--danger);
+}
+
 .power-body {
   display: flex;
   flex-direction: column;

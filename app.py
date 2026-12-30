@@ -4009,7 +4009,33 @@ class BlazeASRApp(QMainWindow):
         self._btn_vtt.clicked.connect(self.switch_to_voice_to_text)
         header.addWidget(self._btn_vtt)
 
-        header.addSpacing(8)
+        header.addSpacing(6)
+        chrome_linked = (
+            str(self.settings.value("chrome/native_linked", "false")).lower() == "true"
+            and (RUNTIME_ROOT / "extension" / "com.blazeasr.native.json").is_file()
+        )
+        self._btn_takeover_chrome = QPushButton(
+            "⚡ Chrome Linked" if chrome_linked else "⚡ Take Over Chrome"
+        )
+        self._btn_takeover_chrome.setProperty("class", "smallBtn")
+        self._btn_takeover_chrome.setToolTip(
+            "Link Blaze Desktop to the Chrome Extension so Chrome's toolbar button calls your "
+            "powerful local Desktop GPU / 1 GB+ model instead of the lightweight in-browser model"
+        )
+        self._btn_takeover_chrome.clicked.connect(self.connect_chrome_extension)
+        header.addWidget(self._btn_takeover_chrome)
+
+        header.addSpacing(4)
+        self._btn_chrome_store = QPushButton("🧩")
+        self._btn_chrome_store.setProperty("class", "smallBtn")
+        self._btn_chrome_store.setFixedWidth(34)
+        self._btn_chrome_store.setToolTip(
+            "Install the Blaze ASR Chrome Extension from the Chrome Web Store"
+        )
+        self._btn_chrome_store.clicked.connect(self._open_chrome_web_store)
+        header.addWidget(self._btn_chrome_store)
+
+        header.addSpacing(6)
         self._btn_theme = QPushButton("☀️ Light")
         self._btn_theme.setProperty("class", "smallBtn")
         self._btn_theme.setToolTip("Switch between Dark and Light appearance")
@@ -5153,33 +5179,76 @@ class BlazeASRApp(QMainWindow):
             self._vtt_ctrl.sig_connect_chrome.connect(self.connect_chrome_extension)
         return self._vtt_ctrl
 
-    def connect_chrome_extension(self) -> None:
-        """1-click registration of the Chrome / Edge / Brave Native Messaging host."""
-        from chrome_native_host import OFFICIAL_CHROME_EXT_ID, register_chrome_native_host
+    def _open_chrome_web_store(self) -> None:
+        """Open the official Blaze ASR Chrome Web Store listing in the default browser."""
+        from chrome_native_host import CHROME_WEB_STORE_URL
 
-        prev_id = str(self.settings.value("chrome/extension_id", OFFICIAL_CHROME_EXT_ID)).strip() or OFFICIAL_CHROME_EXT_ID
-        ext_id, ok = QInputDialog.getText(
-            self,
-            "Connect Blaze ASR Chrome Extension",
-            "Pre-filled with the official Blaze ASR Chrome Web Store Extension ID.\n"
-            "Click OK to allow Chrome / Edge / Brave to silently wake Blaze ASR locally:",
-            QLineEdit.Normal,
-            prev_id,
+        QDesktopServices.openUrl(QUrl(CHROME_WEB_STORE_URL))
+
+    def connect_chrome_extension(self) -> None:
+        """1-click auto-registration of the Chrome / Edge / Brave Native Messaging host with coaching."""
+        from chrome_native_host import (
+            CHROME_WEB_STORE_URL,
+            OFFICIAL_CHROME_EXT_ID,
+            detect_installed_chrome_extension_details,
+            register_chrome_native_host,
         )
-        if not ok or not ext_id.strip():
-            return
+
+        installed_in, detected_ids = detect_installed_chrome_extension_details(OFFICIAL_CHROME_EXT_ID)
+        ext_ids = [OFFICIAL_CHROME_EXT_ID]
+        for eid in detected_ids:
+            if eid not in ext_ids:
+                ext_ids.append(eid)
+        # If developer copied a custom unpacked Extension ID to clipboard, authorize it automatically too
         try:
-            manifest_path, browsers = register_chrome_native_host(RUNTIME_ROOT, [ext_id.strip()])
-            self.settings.setValue("chrome/extension_id", ext_id.strip())
+            cb_txt = QApplication.clipboard().text().strip().lower()
+            if len(cb_txt) == 32 and all("a" <= ch <= "p" for ch in cb_txt) and cb_txt not in ext_ids:
+                ext_ids.append(cb_txt)
+        except Exception:
+            pass
+        prev_id = str(self.settings.value("chrome/extension_id", "")).strip()
+        if prev_id and prev_id not in ext_ids:
+            ext_ids.append(prev_id)
+
+        try:
+            manifest_path, browsers = register_chrome_native_host(RUNTIME_ROOT, ext_ids)
+            self.settings.setValue("chrome/extension_id", OFFICIAL_CHROME_EXT_ID)
+            self.settings.setValue("chrome/native_linked", True)
             self.settings.sync()
+            if hasattr(self, "_btn_takeover_chrome"):
+                self._btn_takeover_chrome.setText("⚡ Chrome Linked")
+
             b_list = ", ".join(browsers) if browsers else "Local manifest written"
-            QMessageBox.information(
-                self,
-                "Chrome Extension Connected",
-                f"✓ Registered Blaze ASR Native Host for:\n{b_list}\n\n"
-                f"Manifest: {manifest_path}\n\n"
-                "Click Reconnect in the Blaze Chrome Side Panel to start dictating locally with zero servers!",
-            )
+
+            if installed_in:
+                QMessageBox.information(
+                    self,
+                    "Chrome Extension Linked",
+                    f"✓ Blaze Desktop is now ready to take over your Chrome Extension!\n\n"
+                    f"Extension detected in: {', '.join(installed_in)}\n"
+                    f"Native Host registered for: {b_list}\n\n"
+                    "Next step:\n"
+                    "Open the Blaze ASR extension Options in Chrome and click "
+                    "\"⚡ Use Blaze Desktop Model\" (below Get Desktop App) so Chrome's "
+                    "1-click toolbar button calls your local Desktop GPU / 1 GB+ model.",
+                )
+            else:
+                box = QMessageBox(self)
+                box.setIcon(QMessageBox.Information)
+                box.setWindowTitle("Take Over Chrome — Install Extension")
+                box.setText(
+                    "✓ Blaze Desktop is pre-linked and ready for Chrome!\n\n"
+                    "We didn't detect the Blaze ASR Chrome Extension installed yet.\n"
+                    "To use Chrome's 1-click voice button powered by your local Desktop "
+                    "GPU / 1 GB+ model:\n\n"
+                    "1. Click 'Install Chrome Extension' below to add Blaze ASR from the Chrome Web Store.\n"
+                    "2. Open the extension's Options page and click '⚡ Use Blaze Desktop Model'."
+                )
+                btn_install = box.addButton("🧩 Install Chrome Extension", QMessageBox.AcceptRole)
+                box.addButton("Done", QMessageBox.RejectRole)
+                box.exec()
+                if box.clickedButton() == btn_install:
+                    QDesktopServices.openUrl(QUrl(CHROME_WEB_STORE_URL))
         except Exception as exc:
             QMessageBox.warning(self, "Chrome Connection Failed", str(exc))
 
